@@ -51,6 +51,19 @@ function hasValidProductImage(prod) {
   return true;
 }
 
+// 🏷️ تاشقى لەۋھەلىك سۈرەت ئۇلانمىسىنى ئايرىش (WhatsApp & Telegram ئۈچۈن مەخسۇس ئالتۇن لەۋھە)
+function resolveShareImageUrl(prodId, lang, fallbackImg) {
+  if (prodId && /^PRD-\d+$/i.test(prodId)) {
+    const cleanId = prodId.toUpperCase();
+    const suffix = lang === 'ug' ? '-share-ug.jpg' : '-share.jpg';
+    const domain = lang === 'ug' ? 'https://teklimakan.com' : 'https://www.teklimakan.online';
+    return `${domain}/images/products/${cleanId}${suffix}`;
+  }
+  return fallbackImg && fallbackImg.startsWith('http')
+    ? fallbackImg
+    : `https://teklimakan.com/${(fallbackImg || '').replace(/^\/+/, '')}`;
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
@@ -124,10 +137,8 @@ module.exports = async function handler(req, res) {
     const price = prod.price ? Number(prod.price).toLocaleString('en-US') : '0';
     const oldPrice = prod.old_price || prod.oldPrice;
 
-    // تولۇق سۈرەت ئۇلانمىسى
-    const fullImageUrl = prod.image.startsWith('http')
-      ? prod.image
-      : `https://teklimakan.com/${prod.image.replace(/^\/+/, '')}`;
+    // تولۇق سۈرەت ئۇلانمىسى (ۋاتساپ ۋە تېلېگرام ئۇچۇرى ئۈچۈن مەخسۇس ئالتۇن لەۋھەلىك share سۈرىتى تاللىنىدۇ)
+    const fullImageUrl = resolveShareImageUrl(prod.id, targetLang, prod.image);
 
     let broadcastText = '';
     let prodUrl = '';

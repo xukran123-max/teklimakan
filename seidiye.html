@@ -1588,6 +1588,19 @@
                 <i class="fas fa-shield-alt"></i>
               </div>
             </div>
+
+            <div style="background: linear-gradient(135deg, #fffbeb, #fef3c7); border: 1.5px solid #fde68a; border-radius: 14px; padding: 1.1rem 1.25rem; display: flex; align-items: center; justify-content: space-between;">
+              <div>
+                <div style="font-size: 0.84rem; font-weight: 700; color: #92400e; margin-bottom: 0.25rem;">كۈندىلىك پۇش ھالىتى</div>
+                <div id="pushQuotaCardBadge" style="margin-top: 0.25rem;">
+                  <span style="font-size: 0.85rem; font-weight: 800; color: #b45309;"><i class="fas fa-spinner fa-spin"></i> تەكشۈرۈلمەكتە...</span>
+                </div>
+                <div id="pushQuotaCardSubtext" style="font-size: 0.76rem; color: #d97706; margin-top: 0.25rem;">كۈنىگە پەقەت 1لا قېتىم پۇش چىقىدۇ</div>
+              </div>
+              <div style="width: 46px; height: 46px; border-radius: 12px; background: rgba(217, 119, 6, 0.15); display: flex; align-items: center; justify-content: center; font-size: 1.35rem; color: #d97706;">
+                <i class="fas fa-shield-virus"></i>
+              </div>
+            </div>
           </div>
 
           <!-- ئىككى بۆلەكلىك ئاساسىي كۆرۈنۈش (سول: ئۇقتۇرۇش يېزىش، ئوڭ: يانفون ئالدىن كۆرۈش ۋە تارىخ) -->
@@ -1630,6 +1643,9 @@
 
               <!-- جەدۋەل بۆلەكلىرى -->
               <div style="display: flex; flex-direction: column; gap: 1rem;">
+                <!-- 🛡️ بۈگۈنكى كۈندىلىك پۇش ھالىتى ئاگاھلاندۇرۇشى (Daily Push Quota Banner) -->
+                <div id="pushDailyStatusBanner" style="display: none; border-radius: 10px; padding: 0.9rem 1.1rem; align-items: center; gap: 0.75rem; font-size: 0.88rem; font-weight: 700; border: 1.5px solid transparent; line-height: 1.5;"></div>
+
                 <div>
                   <label for="pushTitleInput" style="font-size: 0.88rem; font-weight: 700; color: #1e293b; display: block; margin-bottom: 0.35rem;">
                     ئۇقتۇرۇش تېمىسى (Title) <span style="color: #ef4444;">*</span>
@@ -1660,10 +1676,14 @@
                 </div>
 
                 <!-- تاللانما -->
-                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.75rem 1rem; display: flex; align-items: center; justify-content: space-between;">
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.75rem 1rem; display: flex; flex-direction: column; gap: 0.5rem;">
                   <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: #334155; cursor: pointer; margin: 0;">
                     <input type="checkbox" id="pushDryRunCheckbox" style="width: 18px; height: 18px; accent-color: #f59e0b;">
                     <span>🛡️ پەقەت سىناق تەرىقىسىدە دەلىللەش (Dry-run — يانفونلارغا بارمايدۇ)</span>
+                  </label>
+                  <label id="pushForceCheckboxLabel" style="display: none; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: #b91c1c; cursor: pointer; margin: 0; font-weight: 700;">
+                    <input type="checkbox" id="pushForceCheckbox" style="width: 18px; height: 18px; accent-color: #ef4444;">
+                    <span>⚠️ بۈگۈن 1/1 قېتىم تولغان بولسىمۇ، جىددىي قوشۇمچە پۇش ئەۋەتىش (مەجبۇرىي)</span>
                   </label>
                 </div>
 

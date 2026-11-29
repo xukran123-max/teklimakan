@@ -14,6 +14,7 @@ const DEFAULT_GROUP_LINK = process.env.WHATSAPP_GROUP_LINK || 'https://chat.what
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8880936621:AAG7d5C4CPVyA8XiP0cPYUFYPfJmkF6DWZM';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_TARGET_CHAT_ID || '7077223578';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const { runDailyAutomatedPush } = require('../lib/push-service');
 
 function transliterateToSlug(text) {
   if (!text) return '';
@@ -70,6 +71,17 @@ module.exports = async function handler(req, res) {
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
+  }
+
+  // 🎯 پەقەت پۇش ئۇقتۇرۇشىنىلا قوزغىتىش ياكى سىناش تەلەپ قىلىنسا
+  if ((req.query && req.query.action === 'push_only') || (req.body && req.body.action === 'push_only')) {
+    try {
+      const dryRun = Boolean((req.query && req.query.dryRun) || (req.body && req.body.dryRun));
+      const autoRes = await runDailyAutomatedPush(dryRun);
+      return res.status(200).json(autoRes);
+    } catch (pushOnlyErr) {
+      return res.status(500).json({ success: false, error: pushOnlyErr.message });
+    }
   }
 
   try {
@@ -256,6 +268,18 @@ module.exports = async function handler(req, res) {
 
     const shareUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(broadcastText)}`;
 
+    // 7. 📲 يانفون ئەپ پۇش ئۇقتۇرۇشى (Daily 1-Push Engine & Conflict Shield)
+    // ئەگەر ئىگىسى بۈگۈن قولدا پۇش ئەۋەتكەن بولسا قەتئىي ئەۋەتىلمەيدۇ، كۈنىگە پەقەت 1لا دانە پۇش چەكلىمىسى قوغدىلىدۇ
+    let pushResult = null;
+    try {
+      const dryRun = Boolean((req.query && req.query.dryRun) || (req.body && req.body.dryRun));
+      pushResult = await runDailyAutomatedPush(dryRun);
+      console.log('[DailyBroadcast] FCM Push Result:', pushResult);
+    } catch (pushErr) {
+      console.warn('[DailyBroadcast] FCM Push Error:', pushErr.message);
+      pushResult = { success: false, error: pushErr.message };
+    }
+
     return res.status(200).json({
       success: true,
       timestamp: new Date().toISOString(),
@@ -271,7 +295,8 @@ module.exports = async function handler(req, res) {
       hasImage: true,
       broadcastText,
       shareUrl,
-      groupLink: DEFAULT_GROUP_LINK
+      groupLink: DEFAULT_GROUP_LINK,
+      fcmPush: pushResult
     });
   } catch (err) {
     console.error('[DailyBroadcast] Internal Error:', err);

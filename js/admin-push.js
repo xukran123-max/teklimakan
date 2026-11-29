@@ -114,14 +114,21 @@
     }
   }
 
-  // 6. FCM سىستېما ھالىتىنى تەكشۈرۈش
+  let lastDailyStatus = null;
+
+  // 6. FCM سىستېما ھالىتى ۋە بۈگۈنكى پۇش چەكلىمىسىنى تەكشۈرۈش
   async function checkFcmStatus() {
     const statusBadge = document.getElementById('fcmStatusBadge');
-    const historyList = document.getElementById('pushHistoryList');
+    const quotaBadge = document.getElementById('pushQuotaCardBadge');
+    const quotaSubtext = document.getElementById('pushQuotaCardSubtext');
+    const statusBanner = document.getElementById('pushDailyStatusBanner');
+    const forceLabel = document.getElementById('pushForceCheckboxLabel');
+    const forceCheckbox = document.getElementById('pushForceCheckbox');
 
     try {
       const res = await fetch('/api/send-push');
       const data = await res.json();
+      lastDailyStatus = data.dailyStatus || null;
 
       if (data.ready && data.success) {
         if (statusBadge) {
@@ -133,6 +140,64 @@
           statusBadge.innerHTML = `<span style="background: #fef2f2; color: #dc2626; padding: 4px 10px; border-radius: 9999px; font-weight: 800; font-size: 0.8rem;"><i class="fas fa-exclamation-triangle"></i> تەڭشەلمىگەن</span>`;
         }
       }
+
+      // 🛡️ كۈندىلىك 1لا پۇش سىياسىتى ھالىتىنى يېڭىلاش
+      if (data.dailyStatus) {
+        const ds = data.dailyStatus;
+        const sourceText = ds.record?.source === 'manual' ? 'قولدا چىقىرىلغان' : (ds.record?.source === 'automated' ? 'ئاپتوماتىك چىقىرىلغان' : 'ئەۋەتىلگەن');
+
+        if (ds.sentToday) {
+          if (quotaBadge) {
+            quotaBadge.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #fef2f2; color: #b91c1c; padding: 4px 10px; border-radius: 9999px; font-weight: 800; font-size: 0.82rem; border: 1px solid #fecaca;"><i class="fas fa-lock"></i> 1 / 1 (تولدى - قۇلۇپلاندى)</span>`;
+          }
+          if (quotaSubtext) {
+            quotaSubtext.textContent = `بۈگۈن پۇش چىقىرىلدى (${sourceText}). ئاپتوماتىك پۇش تاقالدى.`;
+          }
+          if (statusBanner) {
+            statusBanner.style.display = 'flex';
+            statusBanner.style.background = '#fef2f2';
+            statusBanner.style.borderColor = '#fca5a5';
+            statusBanner.style.color = '#991b1b';
+            statusBanner.innerHTML = `
+              <div style="font-size: 1.35rem; flex-shrink: 0;"><i class="fas fa-shield-alt"></i></div>
+              <div>
+                <div>🛡️ <b>بۈگۈنكى پۇش ھالىتى: 1/1 (كۈندىلىك پۇش تولدى)</b></div>
+                <div style="font-size: 0.82rem; font-weight: 500; margin-top: 0.2rem; color: #7f1d1d;">
+                  بۈگۈن ئاللىقاچان 1 پۇش ئەۋەتىلگەن (${sourceText}). خېرىدارلارنى بىزار قىلماسلىق ئۈچۈن قوشۇمچە ئاپتوماتىك پۇش بۈگۈن تاقالدى.
+                </div>
+              </div>
+            `;
+          }
+          if (forceLabel) forceLabel.style.display = 'flex';
+        } else {
+          if (quotaBadge) {
+            quotaBadge.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #ecfdf5; color: #047857; padding: 4px 10px; border-radius: 9999px; font-weight: 800; font-size: 0.82rem; border: 1px solid #a7f3d0;"><i class="fas fa-check-circle"></i> 0 / 1 (تېخى ئەۋەتىلمىدى)</span>`;
+          }
+          if (quotaSubtext) {
+            quotaSubtext.textContent = 'كەچ سائەت 20:30 دە بۈگۈنكى ئېتىبارلىق تاۋار ئاپتوماتىك كېتىدۇ';
+          }
+          if (statusBanner) {
+            statusBanner.style.display = 'flex';
+            statusBanner.style.background = '#ecfdf5';
+            statusBanner.style.borderColor = '#a7f3d0';
+            statusBanner.style.color = '#065f46';
+            statusBanner.innerHTML = `
+              <div style="font-size: 1.35rem; flex-shrink: 0;"><i class="fas fa-calendar-check"></i></div>
+              <div>
+                <div>🟢 <b>بۈگۈنكى پۇش ھالىتى: 0/1</b></div>
+                <div style="font-size: 0.82rem; font-weight: 500; margin-top: 0.2rem; color: #047857;">
+                  بۈگۈن تېخى پۇش چىقىرىلمىدى. ئەگەر سىز ھازىر قولدا چىقارسىڭىز، بۈگۈنكى ئاپتوماتىك پۇش ئاپتوماتىك دەم ئالىدۇ. چىقارمىسىڭىز، سائەت 20:30 دە ئاپتوماتىك تاۋار ئېلان قىلىنىدۇ.
+                </div>
+              </div>
+            `;
+          }
+          if (forceLabel) {
+            forceLabel.style.display = 'none';
+            if (forceCheckbox) forceCheckbox.checked = false;
+          }
+        }
+      }
+
     } catch (err) {
       if (statusBadge) {
         statusBadge.innerHTML = `<span style="background: #fffbeb; color: #d97706; padding: 4px 10px; border-radius: 9999px; font-weight: 800; font-size: 0.8rem;"><i class="fas fa-info-circle"></i> ئالاقە كۈتۈلمەكتە</span>`;
@@ -147,6 +212,7 @@
     const urlInput = document.getElementById('pushUrlInput');
     const imgInput = document.getElementById('pushImageInput');
     const dryRunCheckbox = document.getElementById('pushDryRunCheckbox');
+    const forceCheckbox = document.getElementById('pushForceCheckbox');
     const btnSend = document.getElementById('btnSendPushNotification');
 
     const title = (titleInput?.value || '').trim();
@@ -154,15 +220,22 @@
     const url = (urlInput?.value || 'https://www.teklimakan.com/').trim();
     const image = (imgInput?.value || '').trim();
     const dryRun = Boolean(dryRunCheckbox?.checked);
+    const force = Boolean(forceCheckbox?.checked);
 
     if (!title) {
-      showPushAlert('error', '⚠️ ئىلمتىماس، ئۇقتۇرۇش تېمىسىنى كىرگۈزۈڭ!');
+      showPushAlert('error', '⚠️ ئىلتپماس، ئۇقتۇرۇش تېمىسىنى كىرگۈزۈڭ!');
       if (titleInput) titleInput.focus();
       return;
     }
     if (!body) {
       showPushAlert('error', '⚠️ ئىلتپماس، ئۇقتۇرۇش مەزمۇنىنى كىرگۈزۈڭ!');
       if (bodyInput) bodyInput.focus();
+      return;
+    }
+
+    // 🛡️ توقۇنۇش ۋە كۈندىلىك 1لا پۇش چەكلىمىسىنى ئالدىن تەكشۈرۈش
+    if (!dryRun && lastDailyStatus?.sentToday && !force) {
+      showPushAlert('error', '⚠️ بۈگۈنكى كۈندىلىك پۇش چەكلىمىسى (1/1) ئاللىقاچان توشتى! خېرىدارلارنى بىزار قىلماسلىق سىياسىتى بويىچە قايتا ئەۋەتىلمەيدۇ. ئەگەر جىددىي بولۇپ چوقۇم چىقىرىش زۆرۈر بولسا، تۆۋەندىكى «⚠️ بۈگۈن 1/1 قېتىم تولغان بولسىمۇ، جىددىي قوشۇمچە پۇش ئەۋەتىش» تاللانمىسىنى تاللاڭ.');
       return;
     }
 
@@ -187,7 +260,8 @@
           url,
           image,
           topic: 'all_users',
-          dryRun
+          dryRun,
+          force
         })
       });
 
@@ -197,7 +271,7 @@
         showPushAlert('success', `🎉 ${result.message || 'ئۇقتۇرۇش بارلىق خېرىدارلارنىڭ يانفونىغا مۇۋەپپەقىيەتلىك تارقىتىلدى!'}`);
         await checkFcmStatus();
       } else {
-        showPushAlert('error', `❌ ئەۋەتىش مەغلۇپ بولدى: ${result.error || 'نامەلۇم خاتالىق'}`);
+        showPushAlert('error', `❌ ئەۋەتىش توختىتىلدى: ${result.error || 'نامەلۇم سەۋەب'}`);
       }
     } catch (err) {
       showPushAlert('error', `❌ تور ياكى مۇلازىمەت ئالاقە خاتالىقى: ${err.message}`);

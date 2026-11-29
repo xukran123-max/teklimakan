@@ -15,6 +15,11 @@ class PushNotificationManager {
   }
 
   async init() {
+    // 📱 Native Capacitor ئەپ ئىچىدە ئىجرا بولۇۋاتقان بولسا بىۋاسىتە FCM نى قوزغىتىش
+    if (window.Capacitor && (typeof window.Capacitor.isNativePlatform === 'function' ? window.Capacitor.isNativePlatform() : window.Capacitor.platform !== 'web')) {
+      this.initNativeCapacitorPush();
+    }
+
     // 1. زىيارەت تىلىنى خاتىرىلەش ۋە 2-3 قېتىملىق تىل تارىخىنى ئانالىز قىلىش
     const currentLang = this.getCurrentLang();
     this.recordLanguageVisit(currentLang);
@@ -678,6 +683,59 @@ class PushNotificationManager {
     }
     return outputArray;
   }
+
+  // 📱 Native Capacitor Android / FCM پۇش ئەسكەرتىشىنى قوزغىتىش
+  async initNativeCapacitorPush() {
+    try {
+      const Push = window.Capacitor?.Plugins?.PushNotifications;
+      if (!Push) return;
+
+      let permStatus = await Push.checkPermissions();
+      if (permStatus.receive === 'prompt') {
+        permStatus = await Push.requestPermissions();
+      }
+
+      if (permStatus.receive !== 'granted') {
+        console.log('ℹ️ ئەپ پۇش ئۇقتۇرۇش ھوقۇقى بېرىلمىدى.');
+        return;
+      }
+
+      await Push.register();
+
+      Push.addListener('registration', async (token) => {
+        try {
+          // ئۈسكۈنە تومۇرىنى (Token) all_users تېمىسىغا قوشۇش
+          await fetch('/api/send-push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'subscribe',
+              token: token.value,
+              topic: 'all_users'
+            })
+          });
+          console.log('✅ ئۈسكۈنە FCM all_users تېمىسىغا مۇۋەپپەقىيەتلىك ئەگەشتى.');
+        } catch (e) {
+          console.warn('FCM all_users تېمىسىغا ئەگىشىش مەغلۇپ بولدى:', e);
+        }
+      });
+
+      Push.addListener('registrationError', (err) => {
+        console.error('Push registration error:', err);
+      });
+
+      Push.addListener('pushNotificationActionPerformed', (action) => {
+        const data = action.notification?.data;
+        if (data && data.url) {
+          window.location.href = data.url;
+        }
+      });
+    } catch (err) {
+      console.warn('Native push initialization error:', err);
+    }
+  }
+
 }
+
 
 window.TeklimakanPush = new PushNotificationManager();

@@ -1053,6 +1053,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     } else if (tabId === 'messages') {
       renderMessagesCenter();
+    } else if (tabId === 'push') {
+      if (typeof window.initPushAdminView === 'function') {
+        window.initPushAdminView();
+      }
     } else if (tabId === 'retention') {
       renderCustomerRetentionAdmin();
     } else if (tabId === 'hero-slider') {

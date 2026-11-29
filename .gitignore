@@ -10,6 +10,9 @@ edge_err.log
 sms_logs.json
 .vscode/
 .idea/
+secrets/
+*.private.json
+*-adminsdk-*.json
 
 iban.txt
 suba.txt

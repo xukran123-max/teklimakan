@@ -5023,7 +5023,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setVal('settingCurrency', s.currency || 'TRY');
     setVal('settingPhone', s.contactPhone || '05551609999');
     setVal('settingInstagram', s.instagramUrl || 'https://www.instagram.com/teklimakancom');
-    setVal('settingMetaPixelId', s.metaPixelId || localStorage.getItem('teklimakan_meta_pixel_id') || '');
+    setVal('settingMetaPixelId', s.metaPixelId || localStorage.getItem('teklimakan_meta_pixel_id') || '2114208385886363');
     setVal('settingEmail', s.contactEmail);
     const curAdminUser = localStorage.getItem('teklimakan_admin_username') || '';
     setVal('settingAdminUsername', curAdminUser);

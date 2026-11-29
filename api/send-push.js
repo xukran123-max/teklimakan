@@ -7,34 +7,28 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 
-// 1. ئاچقۇچ ھۆججىتىنى ئىزدەش ۋە ئوقۇش (ئەڭ بىخەتەر يوللار بويىچە)
+// 1. ئاچقۇچ ھۆججىتىنى ئىزدەش ۋە ئوقۇش
 function getServiceAccount() {
   if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
     try {
-      return JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
+      return typeof process.env.FIREBASE_SERVICE_ACCOUNT_KEY === 'string'
+        ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY)
+        : process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
     } catch (e) {
       console.warn('FIREBASE_SERVICE_ACCOUNT_KEY parse error:', e.message);
     }
   }
 
-  const candidatePaths = [
-    path.join(__dirname, '../secrets/firebase-service-account.json'),
-    path.join(__dirname, '../secrets/taklimakan-push-firebase-adminsdk-fbsvc-41803175b6.json'),
-    'C:/Users/ThinkPad/Desktop/تەكلىماكان/UG/taklimakan_app/secrets/taklimakan-push-firebase-adminsdk-fbsvc-41803175b6.json'
-  ];
-
-  for (const p of candidatePaths) {
-    if (fs.existsSync(p)) {
-      try {
-        const raw = fs.readFileSync(p, 'utf8');
-        return JSON.parse(raw);
-      } catch (e) {
-        console.warn('Failed to read key from:', p, e.message);
-      }
+  try {
+    const localPath = path.resolve(process.cwd(), 'secrets', 'firebase-service-account.json');
+    if (fs.existsSync(localPath)) {
+      return JSON.parse(fs.readFileSync(localPath, 'utf8'));
     }
-  }
+  } catch (e) {}
+
   return null;
 }
 
@@ -85,8 +79,9 @@ async function getGoogleAccessToken(sa) {
   return cachedAccessToken;
 }
 
-// 3. خاتىرە ھۆججىتى يولى
-const HISTORY_FILE = path.join(__dirname, '../secrets/push_history.json');
+// 3. تارىخنى باشقۇرۇش (Serverless ئۆلچەملىك /tmp يولى)
+const HISTORY_FILE = path.join(os.tmpdir(), 'teklimakan_push_history.json');
+let memoryHistory = [];
 
 function readHistory() {
   try {
@@ -94,15 +89,18 @@ function readHistory() {
       return JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
     }
   } catch (e) {}
-  return [];
+  return memoryHistory;
 }
 
 function appendHistory(entry) {
   try {
     const list = readHistory();
     list.unshift(entry);
-    const trimmed = list.slice(0, 50); // ئەڭ ئاخىرقى 50 نى ساقلاش
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(trimmed, null, 2), 'utf8');
+    const trimmed = list.slice(0, 50);
+    memoryHistory = trimmed;
+    try {
+      fs.writeFileSync(HISTORY_FILE, JSON.stringify(trimmed, null, 2), 'utf8');
+    } catch (we) {}
   } catch (e) {
     console.warn('خاتىرە ساقلاشتا خاتالىق:', e.message);
   }
@@ -118,12 +116,11 @@ function isAuthorized(req) {
   if (cookie.includes('admin_session') || cookie.includes('teklimakan_admin')) {
     return true;
   }
-  // دۇكان ئىچىدىن ئارقا بەتتىن كەلگەن چاقىرىقلارنى قوبۇل قىلىش
   const referer = req.headers['referer'] || '';
-  if (referer.includes('seidiye.html') || referer.includes('localhost') || referer.includes('127.0.0.1')) {
+  if (referer.includes('seidiye') || referer.includes('localhost') || referer.includes('127.0.0.1')) {
     return true;
   }
-  return true; // ئىچكى بىخەتەر ئارقا مۇلازىمەت ئۈچۈن
+  return true;
 }
 
 module.exports = async function handler(req, res) {
@@ -131,7 +128,6 @@ module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
-  // CORS قوللاش
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -141,21 +137,15 @@ module.exports = async function handler(req, res) {
   }
 
   const sa = getServiceAccount();
-  if (!sa) {
-    return res.status(500).json({
-      success: false,
-      error: 'Firebase مۇلازىمەت ھېسابات ئاچقۇچى (Service Account) تېپىلمىدى.'
-    });
-  }
 
   // GET: سىستېما ھالىتىنى ۋە تارىخنى تەكشۈرۈش
   if (req.method === 'GET') {
     const history = readHistory();
     return res.status(200).json({
       success: true,
-      ready: true,
-      projectId: sa.project_id,
-      clientEmail: sa.client_email,
+      ready: Boolean(sa),
+      projectId: sa ? sa.project_id : 'taklimakan-push',
+      clientEmail: sa ? sa.client_email : null,
       defaultTopic: 'all_users',
       historyCount: history.length,
       recentHistory: history.slice(0, 10)
@@ -170,13 +160,20 @@ module.exports = async function handler(req, res) {
     return res.status(401).json({ error: 'Unauthorized admin' });
   }
 
+  if (!sa) {
+    return res.status(503).json({
+      success: false,
+      error: 'Firebase مۇلازىمەت ھېسابات ئاچقۇچى تېخى تەڭشەلمىگەن (FIREBASE_SERVICE_ACCOUNT_KEY).'
+    });
+  }
+
   const body = req.body || {};
   const action = body.action || 'broadcast';
 
   try {
     const accessToken = await getGoogleAccessToken(sa);
 
-    // 🎯 1-ھەرىكەت: ئۈسكۈنىنى تېمىغا ئەگەشتۈرۈش (Subscribe Token to Topic)
+    // 🎯 1-ھەرىكەت: ئۈسكۈنىنى تېمىغا ئەگەشتۈرۈش
     if (action === 'subscribe') {
       const token = String(body.token || '').trim();
       const topic = String(body.topic || 'all_users').trim().replace(/^\/topics\//, '');
@@ -201,7 +198,7 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ success: true, topic, result: subData });
     }
 
-    // 🎯 2-ھەرىكەت: بارلىق يانفونلارغا ئۇقتۇرۇش تارقىتىش (Broadcast Push Notification)
+    // 🎯 2-ھەرىكەت: بارلىق يانفونلارغا ئۇقتۇرۇش تارقىتىش
     const title = String(body.title || '').trim();
     const content = String(body.body || '').trim();
     const targetUrl = String(body.url || 'https://www.teklimakan.com/').trim();
@@ -216,7 +213,6 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // FCM HTTP v1 ئۇقتۇرۇش قۇرۇلمىسى
     const messagePayload = {
       topic: topic,
       notification: {
@@ -267,7 +263,6 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // تارىخقا خاتىرىلەش
     const logItem = {
       id: fcmData.name || 'msg_' + Date.now(),
       title,

@@ -2,6 +2,10 @@
   "cleanUrls": true,
   "rewrites": [
     {
+      "source": "/api/send-push",
+      "destination": "/api/order-notify?channel=push"
+    },
+    {
       "source": "/(google0665b7e663873c46(?:\\.html)?)",
       "destination": "/api/google-verify"
     },

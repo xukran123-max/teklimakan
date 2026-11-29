@@ -26,6 +26,12 @@ module.exports = async function handler(req, res) {
     return res.status(200).end();
   }
 
+  const isPushChannel = (req.query && req.query.channel === 'push') || (req.url && (req.url.includes('channel=push') || req.url.includes('send-push')));
+  if (isPushChannel) {
+    const { handlePushNotification } = require('../lib/push-service');
+    return handlePushNotification(req, res);
+  }
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }

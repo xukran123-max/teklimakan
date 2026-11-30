@@ -1603,6 +1603,32 @@
             </div>
           </div>
 
+          <!-- 🎛️ ئاپتوماتىك پۇش باش كونترول كۇنۇپكىسى (Master Pause / Resume Controller) -->
+          <div style="background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 14px; padding: 1.1rem 1.4rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; box-shadow: 0 2px 6px rgba(0,0,0,0.03);">
+            <div style="display: flex; align-items: center; gap: 0.9rem;">
+              <div id="pushMasterToggleIcon" style="width: 48px; height: 48px; border-radius: 12px; background: #ecfdf5; color: #059669; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; flex-shrink: 0;">
+                <i class="fas fa-play-circle"></i>
+              </div>
+              <div>
+                <div style="display: flex; align-items: center; gap: 0.6rem;">
+                  <h4 style="margin: 0; font-size: 1.05rem; font-weight: 800; color: #0f172a;">كۈندىلىك ئاپتوماتىك پۇش مۇلازىمىتى (سائەت 19:30)</h4>
+                  <span id="pushMasterStatusBadge" style="background: #dcfce7; color: #15803d; border: 1px solid #86efac; padding: 3px 10px; border-radius: 9999px; font-size: 0.78rem; font-weight: 800; display: inline-flex; align-items: center; gap: 0.35rem;">
+                    <i class="fas fa-check-circle"></i> ئاكتىپ
+                  </span>
+                </div>
+                <div id="pushMasterStatusText" style="font-size: 0.84rem; color: #64748b; margin-top: 0.25rem;">
+                  ھەركۈنى كەچ سائەت 7 يېرىمدا (19:30) تاللانغان ئېتىبارلىق تاۋار خېرىدارلارنىڭ يانفونىغا ئاپتوماتىك بارىدۇ.
+                </div>
+              </div>
+            </div>
+            <div>
+              <button type="button" id="btnToggleAutoPush" style="padding: 0.7rem 1.35rem; border-radius: 10px; font-weight: 800; font-size: 0.9rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.55rem; border: none; box-shadow: 0 2px 6px rgba(0,0,0,0.08); transition: all 0.2s ease;">
+                <i class="fas fa-pause"></i>
+                <span>ۋاقىتلىق توختىتىش</span>
+              </button>
+            </div>
+          </div>
+
           <!-- ئىككى بۆلەكلىك ئاساسىي كۆرۈنۈش (سول: ئۇقتۇرۇش يېزىش، ئوڭ: يانفون ئالدىن كۆرۈش ۋە تارىخ) -->
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(430px, 1fr)); gap: 1.5rem; align-items: start;">
             

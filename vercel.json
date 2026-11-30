@@ -117,7 +117,7 @@
   "crons": [
     {
       "path": "/api/daily-broadcast",
-      "schedule": "30 17 * * *"
+      "schedule": "30 16 * * *"
     }
   ]
 }

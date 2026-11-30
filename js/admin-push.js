@@ -62,6 +62,11 @@
       btnSend.addEventListener('click', handleSendPush);
     }
 
+    const btnToggleAuto = document.getElementById('btnToggleAutoPush');
+    if (btnToggleAuto) {
+      btnToggleAuto.addEventListener('click', handleToggleAutoPush);
+    }
+
     // تېز قېلىپ كۇنۇپكىلىرىنى باغلاش
     document.querySelectorAll('[data-push-template]').forEach(btn => {
       btn.addEventListener('click', function () {
@@ -141,10 +146,59 @@
         }
       }
 
-      // 🛡️ كۈندىلىك 1لا پۇش سىياسىتى ھالىتىنى يېڭىلاش
+      // 🛡️ كۈندىلىك 1لا پۇش سىياسىتى ۋە باش كونترول ھالىتىنى يېڭىلاش
       if (data.dailyStatus) {
         const ds = data.dailyStatus;
         const sourceText = ds.record?.source === 'manual' ? 'قولدا چىقىرىلغان' : (ds.record?.source === 'automated' ? 'ئاپتوماتىك چىقىرىلغان' : 'ئەۋەتىلگەن');
+        const isPaused = Boolean(ds.autoPushPaused);
+
+        // 🎛️ باش كونترول كۇنۇپكىسى (Master Toggle Button) ھالىتىنى يېڭىلاش
+        const masterBadge = document.getElementById('pushMasterStatusBadge');
+        const masterText = document.getElementById('pushMasterStatusText');
+        const masterIcon = document.getElementById('pushMasterToggleIcon');
+        const btnToggle = document.getElementById('btnToggleAutoPush');
+
+        if (isPaused) {
+          if (masterBadge) {
+            masterBadge.innerHTML = '<i class="fas fa-pause-circle"></i> ۋاقىتلىق توختىتىلدى';
+            masterBadge.style.background = '#fef3c7';
+            masterBadge.style.color = '#b45309';
+            masterBadge.style.borderColor = '#fde68a';
+          }
+          if (masterText) {
+            masterText.textContent = 'ئاپتوماتىك پۇش ھازىرچە ۋاقىتلىق توختىتىلدى (دەمدە). ئوڭ تەرەپتىكى كۇنۇپكىنى بېسىپ خالىغان ۋاقىتتا قايتا قوزغاتسىڭىز بولىدۇ.';
+          }
+          if (masterIcon) {
+            masterIcon.style.background = '#fef3c7';
+            masterIcon.style.color = '#d97706';
+            masterIcon.innerHTML = '<i class="fas fa-pause"></i>';
+          }
+          if (btnToggle) {
+            btnToggle.style.background = '#10b981';
+            btnToggle.style.color = '#ffffff';
+            btnToggle.innerHTML = '<i class="fas fa-play"></i> <span>قايتا قوزغىتىش (ئاكتىپلاش)</span>';
+          }
+        } else {
+          if (masterBadge) {
+            masterBadge.innerHTML = '<i class="fas fa-check-circle"></i> ئاكتىپ';
+            masterBadge.style.background = '#dcfce7';
+            masterBadge.style.color = '#15803d';
+            masterBadge.style.borderColor = '#86efac';
+          }
+          if (masterText) {
+            masterText.textContent = 'ھەركۈنى كەچ سائەت 7 يېرىمدا (19:30) تاللانغان ئېتىبارلىق تاۋار خېرىدارلارنىڭ يانفونىغا ئاپتوماتىك بارىدۇ.';
+          }
+          if (masterIcon) {
+            masterIcon.style.background = '#ecfdf5';
+            masterIcon.style.color = '#059669';
+            masterIcon.innerHTML = '<i class="fas fa-play-circle"></i>';
+          }
+          if (btnToggle) {
+            btnToggle.style.background = '#f1f5f9';
+            btnToggle.style.color = '#334155';
+            btnToggle.innerHTML = '<i class="fas fa-pause"></i> <span>ۋاقىتلىق توختىتىش</span>';
+          }
+        }
 
         if (ds.sentToday) {
           if (quotaBadge) {
@@ -174,22 +228,37 @@
             quotaBadge.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #ecfdf5; color: #047857; padding: 4px 10px; border-radius: 9999px; font-weight: 800; font-size: 0.82rem; border: 1px solid #a7f3d0;"><i class="fas fa-check-circle"></i> 0 / 1 (تېخى ئەۋەتىلمىدى)</span>`;
           }
           if (quotaSubtext) {
-            quotaSubtext.textContent = 'كەچ سائەت 20:30 دە بۈگۈنكى ئېتىبارلىق تاۋار ئاپتوماتىك كېتىدۇ';
+            quotaSubtext.textContent = isPaused ? 'ئاپتوماتىك پۇش ھازىرچە ۋاقىتلىق توختىتىلغان' : 'كەچ سائەت 19:30 دە بۈگۈنكى ئېتىبارلىق تاۋار ئاپتوماتىك كېتىدۇ';
           }
           if (statusBanner) {
             statusBanner.style.display = 'flex';
-            statusBanner.style.background = '#ecfdf5';
-            statusBanner.style.borderColor = '#a7f3d0';
-            statusBanner.style.color = '#065f46';
-            statusBanner.innerHTML = `
-              <div style="font-size: 1.35rem; flex-shrink: 0;"><i class="fas fa-calendar-check"></i></div>
-              <div>
-                <div>🟢 <b>بۈگۈنكى پۇش ھالىتى: 0/1</b></div>
-                <div style="font-size: 0.82rem; font-weight: 500; margin-top: 0.2rem; color: #047857;">
-                  بۈگۈن تېخى پۇش چىقىرىلمىدى. ئەگەر سىز ھازىر قولدا چىقارسىڭىز، بۈگۈنكى ئاپتوماتىك پۇش ئاپتوماتىك دەم ئالىدۇ. چىقارمىسىڭىز، سائەت 20:30 دە ئاپتوماتىك تاۋار ئېلان قىلىنىدۇ.
+            if (isPaused) {
+              statusBanner.style.background = '#fffbeb';
+              statusBanner.style.borderColor = '#fde68a';
+              statusBanner.style.color = '#92400e';
+              statusBanner.innerHTML = `
+                <div style="font-size: 1.35rem; flex-shrink: 0;"><i class="fas fa-pause-circle"></i></div>
+                <div>
+                  <div>⏸️ <b>ئاپتوماتىك پۇش ھالىتى: ۋاقىتلىق توختىتىلدى</b></div>
+                  <div style="font-size: 0.82rem; font-weight: 500; margin-top: 0.2rem; color: #b45309;">
+                    باشقۇرغۇچى تەرىپىدىن ئاپتوماتىك پۇش توختىتىپ تۇرۇلغان. قايتا قوزغىتىشنى خالىسىڭىز يۇقىرىدىكى «قايتا قوزغىتىش» كۇنۇپكىسىنى بېسىڭ.
+                  </div>
                 </div>
-              </div>
-            `;
+              `;
+            } else {
+              statusBanner.style.background = '#ecfdf5';
+              statusBanner.style.borderColor = '#a7f3d0';
+              statusBanner.style.color = '#065f46';
+              statusBanner.innerHTML = `
+                <div style="font-size: 1.35rem; flex-shrink: 0;"><i class="fas fa-calendar-check"></i></div>
+                <div>
+                  <div>🟢 <b>بۈگۈنكى پۇش ھالىتى: 0/1 (ئاكتىپ)</b></div>
+                  <div style="font-size: 0.82rem; font-weight: 500; margin-top: 0.2rem; color: #047857;">
+                    بۈگۈن تېخى پۇش چىقىرىلمىدى. ئەگەر سىز ھازىر قولدا چىقارسىڭىز، بۈگۈنكى ئاپتوماتىك پۇش ئاپتوماتىك دەم ئالىدۇ. چىقارمىسىڭىز، سائەت 19:30 دە ئاپتوماتىك تاۋار ئېلان قىلىنىدۇ.
+                  </div>
+                </div>
+              `;
+            }
           }
           if (forceLabel) {
             forceLabel.style.display = 'none';
@@ -345,7 +414,47 @@
     container.innerHTML = html;
   }
 
+  // 10. ئاپتوماتىك پۇشنى ۋاقىتلىق توختىتىش / قايتا قوزغىتىش بىر تەرەپ قىلغۇچ
+  async function handleToggleAutoPush() {
+    const btnToggle = document.getElementById('btnToggleAutoPush');
+    if (!btnToggle) return;
+    const currentlyPaused = Boolean(lastDailyStatus?.autoPushPaused);
+    const newPausedState = !currentlyPaused;
+
+    const originalHtml = btnToggle.innerHTML;
+    btnToggle.disabled = true;
+    btnToggle.style.opacity = '0.7';
+    btnToggle.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>تەڭشەلمەكتە...</span>';
+
+    try {
+      const res = await fetch('/api/send-push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer teklimakan2026'
+        },
+        body: JSON.stringify({
+          action: 'toggle_auto_push',
+          paused: newPausedState
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showPushAlert('success', data.message || (newPausedState ? '⏸️ ئاپتوماتىك پۇش ۋاقىتلىق توختىتىلدى.' : '🟢 ئاپتوماتىك پۇش قايتا قوزغىتىلدى (ھەركۈنى 19:30 دە كېتىدۇ).'));
+        await checkFcmStatus();
+      } else {
+        showPushAlert('error', '❌ خاتالىق كۆرۈلدى: ' + (data.error || 'تەڭشەش مەغلۇپ بولدى'));
+      }
+    } catch (err) {
+      showPushAlert('error', '❌ ئالاقە خاتالىقى: ' + err.message);
+    } finally {
+      btnToggle.disabled = false;
+      btnToggle.style.opacity = '1';
+    }
+  }
+
   // سىستېمىغا ئاشكارىلاش
   window.initPushAdminView = initPushAdminView;
   window.applyPushTemplate = applyTemplate;
+  window.handleToggleAutoPush = handleToggleAutoPush;
 })();

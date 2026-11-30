@@ -60,9 +60,12 @@ function resolveShareImageUrl(prodId, lang, fallbackImg) {
     const domain = lang === 'ug' ? 'https://teklimakan.com' : 'https://www.teklimakan.online';
     return `${domain}/images/products/${cleanId}${suffix}`;
   }
-  return fallbackImg && fallbackImg.startsWith('http')
+  if (!fallbackImg || typeof fallbackImg !== 'string' || fallbackImg.startsWith('data:')) {
+    return `https://teklimakan.com/images/products/${prodId || 'default'}.jpg`;
+  }
+  return fallbackImg.startsWith('http')
     ? fallbackImg
-    : `https://teklimakan.com/${(fallbackImg || '').replace(/^\/+/, '')}`;
+    : `https://teklimakan.com/${fallbackImg.replace(/^\/+/, '')}`;
 }
 
 module.exports = async function handler(req, res) {

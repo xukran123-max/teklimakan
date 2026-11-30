@@ -1057,6 +1057,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (typeof window.initPushAdminView === 'function') {
         window.initPushAdminView();
       }
+    } else if (tabId === 'social') {
+      if (typeof window.loadSocialStatus === 'function') {
+        window.loadSocialStatus();
+      }
     } else if (tabId === 'retention') {
       renderCustomerRetentionAdmin();
     } else if (tabId === 'hero-slider') {

@@ -1,0 +1,472 @@
+/**
+ * ================================================================
+ * 📸 تەكلىماكان سۇپىسى — سوسيال مېدىيا (Instagram & Facebook) باشقۇرۇش كودى
+ * Teklimakan Admin Social Media Module
+ * ================================================================
+ */
+
+(function () {
+  'use strict';
+
+  let currentSettings = null;
+  let allProducts = [];
+
+  document.addEventListener('DOMContentLoaded', initAdminSocial);
+
+  function initAdminSocial() {
+    bindSocialEvents();
+    loadSocialStatus();
+    loadProductsForSocial();
+  }
+
+  function bindSocialEvents() {
+    // 🎛️ باش توختىتىش / قوزغىتىش كۇنۇپكىسى
+    const btnToggle = document.getElementById('btnToggleAutoSocial');
+    if (btnToggle) {
+      btnToggle.addEventListener('click', handleToggleAutoSocial);
+    }
+
+    // ⏰ ۋاقىت جەدۋىلى ساقلاش
+    const btnSaveSchedule = document.getElementById('btnSaveSocialSchedule');
+    if (btnSaveSchedule) {
+      btnSaveSchedule.addEventListener('click', handleSaveSchedule);
+    }
+
+    // 🔑 Meta ئۇلىنىشنى سىناش
+    const btnTest = document.getElementById('btnTestMetaConnection');
+    if (btnTest) {
+      btnTest.addEventListener('click', handleTestConnection);
+    }
+
+    // 💾 Meta ئاچقۇچ ساقلاش
+    const btnSaveCreds = document.getElementById('btnSaveMetaCredentials');
+    if (btnSaveCreds) {
+      btnSaveCreds.addEventListener('click', handleSaveCredentials);
+    }
+
+    // 🚀 دەرھال چىقىرىش
+    const btnPublishNow = document.getElementById('btnSocialPublishNow');
+    if (btnPublishNow) {
+      btnPublishNow.addEventListener('click', handlePublishNow);
+    }
+
+    // تاۋار تاللانغاندا ئالدىن كۆرۈشنى يېڭىلاش
+    const selProd = document.getElementById('socialProductSelect');
+    if (selProd) {
+      selProd.addEventListener('change', updateSocialPreview);
+    }
+  }
+
+  // 1. بارلىق تاۋارلارنى تىزىملىككە چىقىرىش
+  async function loadProductsForSocial() {
+    const sel = document.getElementById('socialProductSelect');
+    if (!sel) return;
+
+    try {
+      const res = await fetch('https://hvvxnnnpukgpmwexcniq.supabase.co/rest/v1/products?select=id,name,price,image&stock=gt.0&order=name.asc', {
+        headers: {
+          'apikey': 'sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp',
+          'Authorization': 'Bearer sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp'
+        }
+      });
+      if (res.ok) {
+        allProducts = await res.json();
+        sel.innerHTML = '<option value="">-- ئاپتوماتىك كېيىنكى تاۋارنى تاللاش (تەۋسىيە) --</option>' +
+          allProducts.map(p => `<option value="${p.id}">${p.id} - ${p.name} (₺${p.price})</option>`).join('');
+      }
+    } catch (e) {
+      console.warn('Products load warning for social:', e);
+    }
+  }
+
+  // 2. ھالەت ۋە تەڭشەكلەرنى ئېلىش
+  async function loadSocialStatus() {
+    try {
+      const res = await fetch('/api/social-broadcast?test=1');
+      if (!res.ok) throw new Error('ھالەتنى ئېلىش مەغلۇپ بولدى');
+      const data = await res.json();
+      currentSettings = data.settings || {};
+
+      renderStatusBadges(data);
+      renderScheduleUI(currentSettings);
+      renderHistoryTable(data.recentLogs || []);
+    } catch (e) {
+      console.warn('Social status load error:', e);
+    }
+  }
+
+  // 3. كۆرسەتكۈچ كارتىلىرىنى يېڭىلاش
+  function renderStatusBadges(data) {
+    const s = data.settings || {};
+    const test = data.connectionTest?.results || {};
+
+    // Instagram ھالىتى
+    const igBadge = document.getElementById('socialIgBadge');
+    const igText = document.getElementById('socialIgText');
+    if (igBadge) {
+      if (test.instagram?.connected) {
+        igBadge.innerHTML = `<i class="fas fa-check-circle"></i> تۇتاشتى`;
+        igBadge.style.background = '#dcfce7';
+        igBadge.style.color = '#15803d';
+        if (igText) igText.textContent = `${test.instagram.username} (ئاكتىپ)`;
+      } else {
+        igBadge.innerHTML = `<i class="fas fa-exclamation-circle"></i> تېخى ئۇلانمىدى`;
+        igBadge.style.background = '#fef3c7';
+        igBadge.style.color = '#b45309';
+        if (igText) igText.textContent = '@teklimakancom (تەڭشەش كۈتۈلمەكتە)';
+      }
+    }
+
+    // Facebook ھالىتى
+    const fbBadge = document.getElementById('socialFbBadge');
+    const fbText = document.getElementById('socialFbText');
+    if (fbBadge) {
+      if (test.facebook?.connected) {
+        fbBadge.innerHTML = `<i class="fas fa-check-circle"></i> تۇتاشتى`;
+        fbBadge.style.background = '#dcfce7';
+        fbBadge.style.color = '#15803d';
+        if (fbText) fbText.textContent = `${test.facebook.name} (ID: ${test.facebook.id})`;
+      } else {
+        fbBadge.innerHTML = `<i class="fas fa-exclamation-circle"></i> تېخى ئۇلانمىدى`;
+        fbBadge.style.background = '#fef3c7';
+        fbBadge.style.color = '#b45309';
+        if (fbText) fbText.textContent = 'Facebook Page (تەڭشەش كۈتۈلمەكتە)';
+      }
+    }
+
+    // كۈندىلىك پۇش ھالىتى
+    const quotaBadge = document.getElementById('socialQuotaBadge');
+    const quotaText = document.getElementById('socialQuotaText');
+    if (quotaBadge) {
+      if (data.sentToday) {
+        quotaBadge.innerHTML = `<i class="fas fa-check-circle"></i> 1/1 (بۈگۈن چىقتى)`;
+        quotaBadge.style.background = '#dcfce7';
+        quotaBadge.style.color = '#15803d';
+        if (quotaText) quotaText.textContent = `مەھسۇلات: ${data.record?.product_name || 'ئېلان قىلىندى'}`;
+      } else {
+        quotaBadge.innerHTML = `<i class="fas fa-clock"></i> 0/1 (تېخى چىقمىدى)`;
+        quotaBadge.style.background = '#eff6ff';
+        quotaBadge.style.color = '#1d4ed8';
+        if (quotaText) quotaText.textContent = `سائەت ${s.postTime || '19:30'} دە ئاپتوماتىك چىقىدۇ`;
+      }
+    }
+
+    // Master Toggle كۇنۇپكىسى
+    const btnToggle = document.getElementById('btnToggleAutoSocial');
+    const masterBadge = document.getElementById('socialMasterBadge');
+    const masterText = document.getElementById('socialMasterText');
+    const isPaused = Boolean(s.autoPostPaused);
+
+    if (isPaused) {
+      if (masterBadge) {
+        masterBadge.innerHTML = `<i class="fas fa-pause-circle"></i> ۋاقىتلىق توختىتىلدى`;
+        masterBadge.style.background = '#fef3c7';
+        masterBadge.style.color = '#b45309';
+      }
+      if (masterText) {
+        masterText.textContent = 'سوسيال مېدىياغا ئاپتوماتىك چىقىرىش ۋاقىتلىق دەم ئالماقتا. خالىغان ۋاقىتتا ئوڭ تەرەپتىكى كۇنۇپكا بىلەن قايتا قوزغىتالايسىز.';
+      }
+      if (btnToggle) {
+        btnToggle.style.background = '#10b981';
+        btnToggle.style.color = '#ffffff';
+        btnToggle.innerHTML = `<i class="fas fa-play"></i> <span>قايتا قوزغىتىش (ئاكتىپلاش)</span>`;
+      }
+    } else {
+      if (masterBadge) {
+        masterBadge.innerHTML = `<i class="fas fa-check-circle"></i> ئاكتىپ`;
+        masterBadge.style.background = '#dcfce7';
+        masterBadge.style.color = '#15803d';
+      }
+      if (masterText) {
+        masterText.textContent = `ھەركۈنى تاللانغان سائەتتە (${s.postTime || '19:30'}) ئېتىبارلىق تاۋار Instagram ۋە Facebook قا ئاپتوماتىك پوست بولىدۇ.`;
+      }
+      if (btnToggle) {
+        btnToggle.style.background = '#f1f5f9';
+        btnToggle.style.color = '#334155';
+        btnToggle.innerHTML = `<i class="fas fa-pause"></i> <span>ۋاقىتلىق توختىتىش</span>`;
+      }
+    }
+  }
+
+  // 4. تەڭشەكلەرنى كۆزنەككە تولدۇرۇش
+  function renderScheduleUI(s) {
+    const timeSelect = document.getElementById('socialScheduleTime');
+    if (timeSelect && s.postTime) {
+      timeSelect.value = s.postTime;
+    }
+
+    const pageIdInput = document.getElementById('metaPageIdInput');
+    if (pageIdInput && s.pageId) pageIdInput.value = s.pageId;
+
+    const igIdInput = document.getElementById('metaIgIdInput');
+    if (igIdInput && s.instagramId) igIdInput.value = s.instagramId;
+
+    const tokenInput = document.getElementById('metaTokenInput');
+    if (tokenInput && s.hasToken) {
+      tokenInput.placeholder = `ھازىرقى ئاچقۇچ ساقلانغان (${s.maskedToken}) — ئۆزگەرتىش ئۈچۈنلا يېڭىسىنى يېزىڭ`;
+    }
+  }
+
+  // 5. تارىخ جەدۋىلىنى كۆرسىتىش
+  function renderHistoryTable(logs) {
+    const tbody = document.getElementById('socialHistoryTbody');
+    if (!tbody) return;
+
+    if (!logs || logs.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 2rem; color: #94a3b8;">تېخى خاتىرە يوق.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = logs.map(item => {
+      const d = item.timestamp ? new Date(item.timestamp).toLocaleString('tr-TR') : 'نامەلۇم';
+      const igLink = item.instagram_post_url
+        ? `<a href="${item.instagram_post_url}" target="_blank" style="color: #e1306c; font-weight: 700; text-decoration: none;"><i class="fab fa-instagram"></i> كۆرۈش</a>`
+        : `<span style="color: #94a3b8;">-</span>`;
+      const fbLink = item.facebook_post_url
+        ? `<a href="${item.facebook_post_url}" target="_blank" style="color: #1877f2; font-weight: 700; text-decoration: none;"><i class="fab fa-facebook"></i> كۆرۈش</a>`
+        : `<span style="color: #94a3b8;">-</span>`;
+
+      return `
+        <tr style="border-bottom: 1px solid #f1f5f9;">
+          <td style="padding: 0.75rem 1rem; font-size: 0.85rem; color: #64748b;">${d}</td>
+          <td style="padding: 0.75rem 1rem; font-weight: 700; color: #0f172a;">${item.product_name || item.product_id || 'نامەلۇم'}</td>
+          <td style="padding: 0.75rem 1rem;">${igLink}</td>
+          <td style="padding: 0.75rem 1rem;">${fbLink}</td>
+          <td style="padding: 0.75rem 1rem;">
+            <span style="background: #dcfce7; color: #15803d; font-size: 0.75rem; padding: 2px 8px; border-radius: 9999px; font-weight: 700;">
+              <i class="fas fa-check"></i> يوللاندى
+            </span>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // 6. Master Toggle مەشغۇلاتى
+  async function handleToggleAutoSocial() {
+    const btn = document.getElementById('btnToggleAutoSocial');
+    if (!btn) return;
+    const isCurrentlyPaused = Boolean(currentSettings?.autoPostPaused);
+    const targetState = !isCurrentlyPaused;
+
+    btn.disabled = true;
+    btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> بىر تەرەپ قىلىنماقتا...`;
+
+    try {
+      const res = await fetch('/api/social-broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'toggle_pause', paused: targetState })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (window.showToast) window.showToast(data.message, 'success');
+        await loadSocialStatus();
+      } else {
+        alert(data.error || 'ساقلاش مەغلۇپ بولدى');
+      }
+    } catch (e) {
+      alert('ئالاقە خاتالىقى: ' + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // 7. ۋاقىت جەدۋىلى ساقلاش
+  async function handleSaveSchedule() {
+    const timeVal = document.getElementById('socialScheduleTime')?.value || '19:30';
+    const btn = document.getElementById('btnSaveSocialSchedule');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ساقلىنىۋاتىدۇ...`;
+    }
+
+    try {
+      const res = await fetch('/api/social-broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_settings',
+          postTime: timeVal
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (window.showToast) window.showToast(`كۈندىلىك ۋاقىت سائەت ${timeVal} گە مۇۋەپپەقىيەتلىك بېكىتىلدى!`, 'success');
+        await loadSocialStatus();
+      } else {
+        alert(data.error || 'ساقلاش مەغلۇپ بولدى');
+      }
+    } catch (e) {
+      alert('خاتالىق: ' + e.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fas fa-save"></i> <span>ۋاقىتنى ساقلاش</span>`;
+      }
+    }
+  }
+
+  // 8. Meta ئۇلىنىشنى سىناش
+  async function handleTestConnection() {
+    const token = document.getElementById('metaTokenInput')?.value.trim();
+    const pageId = document.getElementById('metaPageIdInput')?.value.trim();
+    const igId = document.getElementById('metaIgIdInput')?.value.trim();
+
+    const resBox = document.getElementById('metaTestResultBox');
+    if (resBox) {
+      resBox.style.display = 'block';
+      resBox.innerHTML = `<div style="padding: 0.75rem; color: #2563eb;"><i class="fas fa-spinner fa-spin"></i> Meta Graph API دەلىللەنمەكتە...</div>`;
+    }
+
+    try {
+      const res = await fetch('/api/social-broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'test_connection',
+          accessToken: token || undefined,
+          pageId: pageId || undefined,
+          instagramId: igId || undefined
+        })
+      });
+      const data = await res.json();
+      if (resBox) {
+        if (data.success) {
+          const fb = data.results?.facebook;
+          const ig = data.results?.instagram;
+          resBox.innerHTML = `
+            <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 0.85rem; color: #065f46;">
+              <strong style="display: block; font-size: 0.95rem; margin-bottom: 0.35rem;"><i class="fas fa-check-circle"></i> دەلىللەندى!</strong>
+              ${fb?.connected ? `<div>📘 Facebook: <strong>${fb.name}</strong> (ID: ${fb.id})</div>` : `<div style="color: #b91c1c;">📘 Facebook: ${fb?.error || 'ئۇلانمىدى'}</div>`}
+              ${ig?.connected ? `<div>📸 Instagram: <strong>${ig.username}</strong> (ID: ${ig.id})</div>` : `<div style="color: #b91c1c;">📸 Instagram: ${ig?.error || 'ئۇلانمىدى'}</div>`}
+            </div>
+          `;
+        } else {
+          resBox.innerHTML = `
+            <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 0.85rem; color: #991b1b;">
+              <strong><i class="fas fa-times-circle"></i> مەغلۇپ بولدى:</strong> ${data.error || 'ئۇچۇر توغرا ئەمەس'}
+            </div>
+          `;
+        }
+      }
+    } catch (e) {
+      if (resBox) {
+        resBox.innerHTML = `<div style="color: #b91c1c;">ئالاقە ئۈزۈلدى: ${e.message}</div>`;
+      }
+    }
+  }
+
+  // 9. Meta ئاچقۇچ ساقلاش
+  async function handleSaveCredentials() {
+    const token = document.getElementById('metaTokenInput')?.value.trim();
+    const pageId = document.getElementById('metaPageIdInput')?.value.trim();
+    const igId = document.getElementById('metaIgIdInput')?.value.trim();
+
+    const payload = { action: 'save_settings' };
+    if (token) payload.accessToken = token;
+    if (pageId) payload.pageId = pageId;
+    if (igId) payload.instagramId = igId;
+
+    const btn = document.getElementById('btnSaveMetaCredentials');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ساقلىنىۋاتىدۇ...`;
+    }
+
+    try {
+      const res = await fetch('/api/social-broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (window.showToast) window.showToast('Meta ئاچقۇچلىرى مۇۋەپپەقىيەتلىك ساقلاندى!', 'success');
+        const tokenIn = document.getElementById('metaTokenInput');
+        if (tokenIn) tokenIn.value = '';
+        await loadSocialStatus();
+      } else {
+        alert(data.error || 'ساقلاش مەغلۇپ بولدى');
+      }
+    } catch (e) {
+      alert('خاتالىق: ' + e.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fas fa-key"></i> <span>ئاچقۇچلارنى ساقلاش</span>`;
+      }
+    }
+  }
+
+  // 10. ئالدىن كۆرۈشنى يېڭىلاش
+  function updateSocialPreview() {
+    const prodId = document.getElementById('socialProductSelect')?.value;
+    const previewImg = document.getElementById('socialPreviewImage');
+    const previewTitle = document.getElementById('socialPreviewTitle');
+    const previewCaption = document.getElementById('socialPreviewCaption');
+
+    if (!prodId) {
+      if (previewTitle) previewTitle.textContent = 'بۈگۈنكى تاللانغان تاۋار ئاپتوماتىك قاچىلىنىدۇ';
+      if (previewCaption) previewCaption.textContent = 'سۈرەت، باھا ۋە زاكاز ئۇلانمىسى Meta گە دەل ۋاقتىدا چىقىرىلىدۇ.';
+      return;
+    }
+
+    const prod = allProducts.find(p => p.id === prodId);
+    if (!prod) return;
+
+    if (previewTitle) previewTitle.textContent = `✨ ${prod.name}`;
+    if (previewCaption) {
+      previewCaption.textContent = `💰 باھاسى: ₺${Number(prod.price).toLocaleString('en-US')}\n🛒 تەپسىلاتى: https://teklimakan.com/p/${prod.id.toLowerCase()}\n#تەكلىماكان #ئۇيغۇر_تېبابىتى`;
+    }
+    if (previewImg) {
+      const imgUrl = prod.image && !prod.image.startsWith('data:')
+        ? (prod.image.startsWith('http') ? prod.image : `https://teklimakan.com/${prod.image.replace(/^\/+/, '')}`)
+        : `https://teklimakan.com/images/products/${prod.id}.jpg`;
+      previewImg.src = imgUrl;
+    }
+  }
+
+  // 11. دەرھال سوسيال مېدىياغا چىقىرىش
+  async function handlePublishNow() {
+    const prodId = document.getElementById('socialProductSelect')?.value;
+    const prod = prodId ? allProducts.find(p => p.id === prodId) : null;
+
+    if (!confirm('بۇ تاۋارنى ھازىرلا Instagram (@teklimakancom) ۋە Facebook سەھىپىسىگە تەڭلا يوللامسىز؟')) {
+      return;
+    }
+
+    const btn = document.getElementById('btnSocialPublishNow');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> يوللانماقتا... (Meta دەلىللەۋاتىدۇ)`;
+    }
+
+    try {
+      const res = await fetch('/api/social-broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'publish_now',
+          product: prod || undefined
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (window.showToast) window.showToast('🎉 سوسيال مېدىياغا مۇۋەپپەقىيەتلىك پوست بولدى!', 'success');
+        await loadSocialStatus();
+      } else {
+        alert(data.error || 'يوللاش مەغلۇپ بولدى');
+      }
+    } catch (e) {
+      alert('خاتالىق: ' + e.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fas fa-paper-plane"></i> <span>ھازىرلا Instagram & FB غا يوللاش</span>`;
+      }
+    }
+  }
+
+  window.loadSocialStatus = loadSocialStatus;
+})();

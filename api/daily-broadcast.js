@@ -283,6 +283,18 @@ module.exports = async function handler(req, res) {
       pushResult = { success: false, error: pushErr.message };
     }
 
+    // 8. 📸 Meta سوسيال مېدىيا (Instagram & Facebook) ئاپتوماتىك نەشرىياتى
+    let socialResult = null;
+    try {
+      const dryRun = Boolean((req.query && req.query.dryRun) || (req.body && req.body.dryRun));
+      const { publishToSocialChannels } = require('../lib/meta-service');
+      socialResult = await publishToSocialChannels({ product: prod, dryRun });
+      console.log('[DailyBroadcast] Meta Social Result:', socialResult);
+    } catch (socialErr) {
+      console.warn('[DailyBroadcast] Meta Social Error:', socialErr.message);
+      socialResult = { success: false, error: socialErr.message };
+    }
+
     return res.status(200).json({
       success: true,
       timestamp: new Date().toISOString(),
@@ -299,7 +311,8 @@ module.exports = async function handler(req, res) {
       broadcastText,
       shareUrl,
       groupLink: DEFAULT_GROUP_LINK,
-      fcmPush: pushResult
+      fcmPush: pushResult,
+      metaSocial: socialResult
     });
   } catch (err) {
     console.error('[DailyBroadcast] Internal Error:', err);

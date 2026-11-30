@@ -6,6 +6,10 @@
       "destination": "/api/order-notify?channel=push"
     },
     {
+      "source": "/api/social-broadcast",
+      "destination": "/api/daily-broadcast?channel=social"
+    },
+    {
       "source": "/(google0665b7e663873c46(?:\\.html)?)",
       "destination": "/api/google-verify"
     },

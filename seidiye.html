@@ -1867,7 +1867,7 @@
             <!-- Schedule & Toggle Controls -->
             <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
               <div style="display: flex; align-items: center; gap: 0.4rem; background: #f8fafc; padding: 0.4rem 0.75rem; border-radius: 10px; border: 1px solid #cbd5e1;">
-                <label style="font-size: 0.82rem; font-weight: 700; color: #475569; margin: 0;"><i class="fas fa-clock"></i> ۋاقتى:</label>
+                <label for="socialScheduleTime" style="font-size: 0.82rem; font-weight: 700; color: #475569; margin: 0;"><i class="fas fa-clock"></i> ۋاقتى:</label>
                 <select id="socialScheduleTime" style="border: 1px solid #94a3b8; border-radius: 6px; padding: 0.35rem 0.6rem; font-size: 0.88rem; font-weight: 800; color: #0f172a; background: #ffffff;">
                   <option value="19:30">19:30 (كەچلىك تەۋسىيە)</option>
                   <option value="20:00">20:00 (كەچ سائەت 8:00)</option>
@@ -1880,6 +1880,17 @@
                   <i class="fas fa-save"></i> ساقلاش
                 </button>
               </div>
+
+              <fieldset id="socialScheduleDays" dir="rtl" style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0.5rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; font-size: 0.88rem; line-height: 1.8; color: #334155;">
+                <legend style="padding: 0 0.3rem; font-weight: 700;">يوللاش كۈنلىرى</legend>
+                <label><input type="checkbox" data-day="1" checked> دۈشەنبە</label>
+                <label><input type="checkbox" data-day="2" checked> سەيشەنبە</label>
+                <label><input type="checkbox" data-day="3" checked> چارشەنبە</label>
+                <label><input type="checkbox" data-day="4" checked> پەيشەنبە</label>
+                <label><input type="checkbox" data-day="5" checked> جۈمە</label>
+                <label><input type="checkbox" data-day="6" checked> شەنبە</label>
+                <label><input type="checkbox" data-day="0" checked> يەكشەنبە</label>
+              </fieldset>
 
               <button type="button" id="btnToggleAutoSocial" style="padding: 0.65rem 1.3rem; border-radius: 10px; font-weight: 800; font-size: 0.88rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.5rem; border: none; box-shadow: 0 2px 6px rgba(0,0,0,0.06); transition: all 0.2s ease;">
                 <i class="fas fa-pause"></i>

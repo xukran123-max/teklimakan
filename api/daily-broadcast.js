@@ -16,8 +16,12 @@ const TELEGRAM_CHAT_ID = process.env.TELEGRAM_TARGET_CHAT_ID || '7077223578';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const { runDailyAutomatedPush } = require('../lib/push-service');
 const {
+  getMetaCredentials,
   getSafeCredentials,
   saveMetaCredentials,
+  validateSocialSettingsPatch,
+  loadSocialSettingsFromSupabase,
+  saveSocialSettingsToSupabase,
   testMetaConnection,
   getSocialDailyStatus,
   publishToSocialChannels
@@ -370,22 +374,28 @@ async function handleSocialRequest(req, res) {
 
       // B. تەڭشەكلەر ۋە ئاچقۇچلارنى ساقلاش
       if (action === 'save_settings') {
+        const schedulePatch = validateSocialSettingsPatch(body);
         const updatePayload = {};
         if (body.accessToken !== undefined) updatePayload.accessToken = String(body.accessToken).trim();
         if (body.pageId !== undefined) updatePayload.pageId = String(body.pageId).trim();
         if (body.instagramId !== undefined) updatePayload.instagramId = String(body.instagramId).trim();
-        if (body.autoPostPaused !== undefined) updatePayload.autoPostPaused = Boolean(body.autoPostPaused);
-        if (body.postTime !== undefined) updatePayload.postTime = String(body.postTime).trim();
-        if (body.postDays !== undefined) updatePayload.postDays = body.postDays;
-
-        const saveRes = saveMetaCredentials(updatePayload);
-        return res.status(200).json(saveRes);
+        if (Object.keys(updatePayload).length) {
+          const saveRes = saveMetaCredentials(updatePayload);
+          if (!saveRes.success) return res.status(500).json(saveRes);
+        }
+        const settings = Object.keys(schedulePatch).length
+          ? await saveSocialSettingsToSupabase(schedulePatch)
+          : await loadSocialSettingsFromSupabase();
+        return res.status(200).json({
+          success: true,
+          credentials: getSafeCredentials({ ...getMetaCredentials(), ...settings })
+        });
       }
 
       // C. ۋاقىتلىق توختىتىش / قايتا قوزغىتىش (Master Toggle)
       if (action === 'toggle_pause') {
         const paused = Boolean(body.paused);
-        saveMetaCredentials({ autoPostPaused: paused });
+        await saveSocialSettingsToSupabase({ autoPostPaused: paused });
         return res.status(200).json({
           success: true,
           paused,
@@ -421,7 +431,7 @@ async function handleSocialRequest(req, res) {
       return res.status(400).json({ success: false, error: 'نامەلۇم ھەرىكەت (action)' });
     } catch (err) {
       console.error('[DailyBroadcast:Social] Error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
     }
   }
 

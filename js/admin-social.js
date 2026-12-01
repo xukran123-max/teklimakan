@@ -10,6 +10,14 @@
 
   let currentSettings = null;
   let allProducts = [];
+  const socialDayNames = { '1': 'دۈشەنبە', '2': 'سەيشەنبە', '3': 'چارشەنبە', '4': 'پەيشەنبە', '5': 'جۈمە', '6': 'شەنبە', '0': 'يەكشەنبە' };
+  const socialDayOrder = ['1', '2', '3', '4', '5', '6', '0'];
+
+  function scheduleSummary(s) {
+    const days = socialDayOrder.filter(day => (s.postDays || socialDayOrder).includes(day));
+    const dayText = days.length === 7 ? 'ھەر كۈنى' : (days.length ? days.map(day => socialDayNames[day]).join('، ') : 'ھېچقانداق كۈن تاللانمىغان');
+    return `${dayText}؛ سائەت ${s.postTime || '19:30'} (ئىستانبۇل ۋاقتى).`;
+  }
 
   document.addEventListener('DOMContentLoaded', initAdminSocial);
 
@@ -164,7 +172,7 @@
         masterBadge.style.color = '#b45309';
       }
       if (masterText) {
-        masterText.textContent = 'سوسيال مېدىياغا ئاپتوماتىك چىقىرىش ۋاقىتلىق دەم ئالماقتا. خالىغان ۋاقىتتا ئوڭ تەرەپتىكى كۇنۇپكا بىلەن قايتا قوزغىتالايسىز.';
+        masterText.textContent = `سوسيال مېدىياغا ئاپتوماتىك چىقىرىش ۋاقىتلىق توختىتىلدى. ۋاقىت جەدۋىلى: ${scheduleSummary(s)}`;
       }
       if (btnToggle) {
         btnToggle.style.background = '#10b981';
@@ -178,7 +186,7 @@
         masterBadge.style.color = '#15803d';
       }
       if (masterText) {
-        masterText.textContent = `ھەركۈنى تاللانغان سائەتتە (${s.postTime || '19:30'}) ئېتىبارلىق تاۋار Instagram ۋە Facebook قا ئاپتوماتىك پوست بولىدۇ.`;
+        masterText.textContent = `Instagram ۋە Facebook قا ئاپتوماتىك يوللاش جەدۋىلى: ${scheduleSummary(s)}`;
       }
       if (btnToggle) {
         btnToggle.style.background = '#f1f5f9';
@@ -192,8 +200,14 @@
   function renderScheduleUI(s) {
     const timeSelect = document.getElementById('socialScheduleTime');
     if (timeSelect && s.postTime) {
+      if (!Array.from(timeSelect.options).some(option => option.value === s.postTime)) {
+        timeSelect.add(new Option(s.postTime, s.postTime));
+      }
       timeSelect.value = s.postTime;
     }
+    document.querySelectorAll('#socialScheduleDays input[data-day]').forEach(input => {
+      input.checked = (s.postDays || socialDayOrder).includes(input.dataset.day);
+    });
 
     const pageIdInput = document.getElementById('metaPageIdInput');
     if (pageIdInput && s.pageId) pageIdInput.value = s.pageId;
@@ -218,7 +232,7 @@
     }
 
     tbody.innerHTML = logs.map(item => {
-      const d = item.timestamp ? new Date(item.timestamp).toLocaleString('tr-TR') : 'نامەلۇم';
+      const d = item.timestamp ? new Date(item.timestamp).toLocaleString('ug-CN', { timeZone: 'Europe/Istanbul' }) : 'نامەلۇم';
       const igLink = item.instagram_post_url
         ? `<a href="${item.instagram_post_url}" target="_blank" style="color: #e1306c; font-weight: 700; text-decoration: none;"><i class="fab fa-instagram"></i> كۆرۈش</a>`
         : `<span style="color: #94a3b8;">-</span>`;
@@ -275,6 +289,7 @@
   // 7. ۋاقىت جەدۋىلى ساقلاش
   async function handleSaveSchedule() {
     const timeVal = document.getElementById('socialScheduleTime')?.value || '19:30';
+    const postDays = Array.from(document.querySelectorAll('#socialScheduleDays input[data-day]:checked'), input => input.dataset.day);
     const btn = document.getElementById('btnSaveSocialSchedule');
     if (btn) {
       btn.disabled = true;
@@ -287,12 +302,13 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'save_settings',
-          postTime: timeVal
+          postTime: timeVal,
+          postDays
         })
       });
       const data = await res.json();
       if (data.success) {
-        if (window.showToast) window.showToast(`كۈندىلىك ۋاقىت سائەت ${timeVal} گە مۇۋەپپەقىيەتلىك بېكىتىلدى!`, 'success');
+        if (window.showToast) window.showToast('يوللاش ۋاقتى ۋە كۈنلىرى مۇۋەپپەقىيەتلىك ساقلاندى!', 'success');
         await loadSocialStatus();
       } else {
         alert(data.error || 'ساقلاش مەغلۇپ بولدى');

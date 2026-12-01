@@ -87,11 +87,21 @@ module.exports = async function handler(req, res) {
     return res.status(200).end();
   }
 
+  if ((req.query && req.query.action === 'social_only') || (req.body && req.body.action === 'social_only')) {
+    try {
+      const dryRun = Boolean((req.query && req.query.dryRun) || (req.body && req.body.dryRun));
+      const socialRes = await publishToSocialChannels({ dryRun });
+      return res.status(200).json(socialRes);
+    } catch (socialOnlyErr) {
+      return res.status(500).json({ success: false, error: socialOnlyErr.message });
+    }
+  }
+
   // 📸 Meta سوسيال مېدىيا (Instagram & Facebook) تەلەپلىرىنى بىر تەرەپ قىلىش
   if (
     (req.query && req.query.channel === 'social') ||
     (req.body && req.body.channel === 'social') ||
-    (req.url && req.url.includes('social'))
+    (req.url && req.url.split('?')[0] === '/api/social-broadcast')
   ) {
     return handleSocialRequest(req, res);
   }

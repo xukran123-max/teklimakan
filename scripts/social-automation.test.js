@@ -12,6 +12,7 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
   let translations = { ug: { name: 'ساقلىنىدىغان نام' }, system_auto_push_paused: true, system_social_settings: stored };
   const calls = [];
   const writes = [];
+  const pushCalls = [];
   const env = { META_PAGE_ACCESS_TOKEN: 'env-secret-token', META_FACEBOOK_PAGE_ID: 'test-page' };
   const fakeFs = {
     existsSync: () => true,
@@ -47,15 +48,71 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
     }, { filename: relative });
     return module.exports;
   }
-  const meta = load('lib/meta-service.js', { fs: fakeFs, path });
-  const handler = load('api/daily-broadcast.js', { '../lib/meta-service': meta, '../lib/push-service': {} });
-  async function request(method, body) {
+  const push = {
+    getNextRotationalProduct: async () => product,
+    async runDailyAutomatedPush(dryRun) {
+      pushCalls.push(dryRun);
+      return { success: true, dryRun };
+    }
+  };
+  const meta = load('lib/meta-service.js', { fs: fakeFs, path, './push-service': push });
+  const handler = load('api/daily-broadcast.js', { '../lib/meta-service': meta, '../lib/push-service': push });
+  async function request(method, body, url = '/api/social-broadcast?channel=social') {
     const res = { setHeader() {}, status(code) { this.statusCode = code; return this; }, json(data) { this.data = data; return this; } };
-    await handler({ method, body, query: { channel: 'social' }, url: '/api/social-broadcast' }, res);
+    const query = Object.fromEntries(new URL(url, 'https://teklimakan.com').searchParams);
+    await handler({ method, body, query, url }, res);
     return res;
   }
-  return { meta, request, calls, writes, translations: () => translations };
+  return { meta, request, calls, writes, pushCalls, translations: () => translations };
 }
+
+test('social_only GET runs social dry-run without status payload, FCM or WhatsApp', async () => {
+  const ctx = setup();
+  const res = await ctx.request('GET', undefined, '/api/daily-broadcast?action=social_only&dryRun=1');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.data.success, true);
+  assert.equal(res.data.dryRun, true);
+  assert.equal(res.data.product.id, product.id);
+  assert.match(res.data.caption, /₺1,200/);
+  assert.equal(res.data.settings, undefined);
+  assert.equal(res.data.connectionTest, undefined);
+  assert.equal(res.data.shareUrl, undefined);
+  assert.deepEqual(ctx.pushCalls, []);
+  assert.ok(ctx.calls.every(call => !call.method));
+  assert.equal(ctx.writes.length, 0);
+});
+
+test('social channel and exact social-broadcast path still return GET status', async () => {
+  for (const url of ['/api/daily-broadcast?channel=social', '/api/social-broadcast']) {
+    const ctx = setup();
+    const res = await ctx.request('GET', undefined, url);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.data.success, true);
+    assert.equal(res.data.settings.postTime, '19:30');
+    assert.equal(res.data.connectionTest, null);
+    assert.equal(res.data.dryRun, undefined);
+    assert.deepEqual(ctx.pushCalls, []);
+  }
+});
+
+test('push_only ignores unrelated social query text and runs only FCM', async () => {
+  const ctx = setup();
+  const res = await ctx.request('GET', undefined, '/api/daily-broadcast?action=push_only&dryRun=1&note=social');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.data.success, true);
+  assert.equal(res.data.dryRun, true);
+  assert.deepEqual(ctx.pushCalls, [true]);
+  assert.equal(ctx.calls.length, 0);
+  assert.equal(ctx.writes.length, 0);
+});
+
+test('Vercel has exactly the separate daily social and push crons', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+  assert.deepEqual(config.crons, [
+    { path: '/api/daily-broadcast?action=social_only', schedule: '30 16 * * *' },
+    { path: '/api/daily-broadcast?action=push_only', schedule: '30 17 * * *' }
+  ]);
+});
 
 test('Istanbul weekday handles UTC midnight boundaries and every weekday', () => {
   const { meta } = setup();

@@ -120,8 +120,12 @@
   ],
   "crons": [
     {
-      "path": "/api/daily-broadcast",
+      "path": "/api/daily-broadcast?action=social_only",
       "schedule": "30 16 * * *"
+    },
+    {
+      "path": "/api/daily-broadcast?action=push_only",
+      "schedule": "30 17 * * *"
     }
   ]
 }

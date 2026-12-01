@@ -186,7 +186,7 @@
             masterBadge.style.borderColor = '#86efac';
           }
           if (masterText) {
-            masterText.textContent = 'ھەركۈنى كەچ سائەت 7 يېرىمدا (19:30) تاللانغان ئېتىبارلىق تاۋار خېرىدارلارنىڭ يانفونىغا ئاپتوماتىك بارىدۇ.';
+            masterText.textContent = 'ھەركۈنى كەچ سائەت 8 يېرىمدا (20:30) تاللانغان ئېتىبارلىق تاۋار خېرىدارلارنىڭ يانفونىغا ئاپتوماتىك بارىدۇ.';
           }
           if (masterIcon) {
             masterIcon.style.background = '#ecfdf5';
@@ -228,7 +228,7 @@
             quotaBadge.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #ecfdf5; color: #047857; padding: 4px 10px; border-radius: 9999px; font-weight: 800; font-size: 0.82rem; border: 1px solid #a7f3d0;"><i class="fas fa-check-circle"></i> 0 / 1 (تېخى ئەۋەتىلمىدى)</span>`;
           }
           if (quotaSubtext) {
-            quotaSubtext.textContent = isPaused ? 'ئاپتوماتىك پۇش ھازىرچە ۋاقىتلىق توختىتىلغان' : 'كەچ سائەت 19:30 دە بۈگۈنكى ئېتىبارلىق تاۋار ئاپتوماتىك كېتىدۇ';
+            quotaSubtext.textContent = isPaused ? 'ئاپتوماتىك پۇش ھازىرچە ۋاقىتلىق توختىتىلغان' : 'كەچ سائەت 20:30 دە بۈگۈنكى ئېتىبارلىق تاۋار ئاپتوماتىك كېتىدۇ';
           }
           if (statusBanner) {
             statusBanner.style.display = 'flex';
@@ -254,7 +254,7 @@
                 <div>
                   <div>🟢 <b>بۈگۈنكى پۇش ھالىتى: 0/1 (ئاكتىپ)</b></div>
                   <div style="font-size: 0.82rem; font-weight: 500; margin-top: 0.2rem; color: #047857;">
-                    بۈگۈن تېخى پۇش چىقىرىلمىدى. ئەگەر سىز ھازىر قولدا چىقارسىڭىز، بۈگۈنكى ئاپتوماتىك پۇش ئاپتوماتىك دەم ئالىدۇ. چىقارمىسىڭىز، سائەت 19:30 دە ئاپتوماتىك تاۋار ئېلان قىلىنىدۇ.
+                    بۈگۈن تېخى پۇش چىقىرىلمىدى. ئەگەر سىز ھازىر قولدا چىقارسىڭىز، بۈگۈنكى ئاپتوماتىك پۇش ئاپتوماتىك دەم ئالىدۇ. چىقارمىسىڭىز، سائەت 20:30 دە ئاپتوماتىك تاۋار ئېلان قىلىنىدۇ.
                   </div>
                 </div>
               `;
@@ -440,7 +440,7 @@
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        showPushAlert('success', data.message || (newPausedState ? '⏸️ ئاپتوماتىك پۇش ۋاقىتلىق توختىتىلدى.' : '🟢 ئاپتوماتىك پۇش قايتا قوزغىتىلدى (ھەركۈنى 19:30 دە كېتىدۇ).'));
+        showPushAlert('success', data.message || (newPausedState ? '⏸️ ئاپتوماتىك پۇش ۋاقىتلىق توختىتىلدى.' : '🟢 ئاپتوماتىك پۇش قايتا قوزغىتىلدى (ھەركۈنى 20:30 دە كېتىدۇ).'));
         await checkFcmStatus();
       } else {
         showPushAlert('error', '❌ خاتالىق كۆرۈلدى: ' + (data.error || 'تەڭشەش مەغلۇپ بولدى'));

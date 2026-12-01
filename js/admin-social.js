@@ -71,7 +71,7 @@
     if (!sel) return;
 
     try {
-      const res = await fetch('https://hvvxnnnpukgpmwexcniq.supabase.co/rest/v1/products?select=id,name,price,image&stock=gt.0&order=name.asc', {
+      const res = await fetch('https://hvvxnnnpukgpmwexcniq.supabase.co/rest/v1/products?select=id,name,price,image,translations&stock=gt.0&order=name.asc', {
         headers: {
           'apikey': 'sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp',
           'Authorization': 'Bearer sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp'
@@ -436,10 +436,24 @@
       previewCaption.textContent = `💰 باھاسى: ₺${Number(prod.price).toLocaleString('en-US')}\n🛒 تەپسىلاتى: https://teklimakan.com/p/${prod.id.toLowerCase()}\n#تەكلىماكان #ئۇيغۇر_تېبابىتى`;
     }
     if (previewImg) {
-      const imgUrl = prod.image && !prod.image.startsWith('data:')
-        ? (prod.image.startsWith('http') ? prod.image : `https://teklimakan.com/${prod.image.replace(/^\/+/, '')}`)
-        : `https://teklimakan.com/images/products/${prod.id}.jpg`;
-      previewImg.src = imgUrl;
+      const normalImage = prod.image || `/api/product-image?id=${encodeURIComponent(prod.id)}`;
+      const cleanId = String(prod.id).toUpperCase();
+      const staticShare = /^PRD-\d+$/.test(cleanId)
+        ? `https://teklimakan.com/images/products/${cleanId}-share-ug.jpg`
+        : null;
+      const customShare = prod.translations?.share_image_ug
+        ? (/^https?:\/\//i.test(prod.translations.share_image_ug)
+          ? prod.translations.share_image_ug
+          : `/api/product-image?id=${encodeURIComponent(prod.id)}&variant=share-ug`)
+        : null;
+      const candidates = [customShare, staticShare, `/api/product-image?id=${encodeURIComponent(prod.id)}&variant=share-ug`, normalImage].filter(Boolean);
+      const first = candidates.shift();
+      previewImg.onerror = () => {
+        const next = candidates.shift();
+        if (!candidates.length) previewImg.onerror = null;
+        if (next) previewImg.src = next;
+      };
+      if (first) previewImg.src = first;
     }
   }
 

@@ -6943,6 +6943,52 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
 
+    async function generateBrandedShareCardDataUrl(imageSource) {
+      const image = await new Promise((resolve, reject) => {
+        const img = new Image();
+        const timer = setTimeout(() => reject(new Error('Share image load timed out')), 8000);
+        img.crossOrigin = 'anonymous';
+        img.onload = () => { clearTimeout(timer); resolve(img); };
+        img.onerror = () => { clearTimeout(timer); reject(new Error('Share image load failed')); };
+        img.src = imageSource;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1080;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 1080, 1080);
+      const scale = Math.min(1080 / image.naturalWidth, (1080 * 0.88) / image.naturalHeight);
+      const width = image.naturalWidth * scale;
+      const height = image.naturalHeight * scale;
+      ctx.drawImage(image, (1080 - width) / 2, (1080 * 0.88 - height) / 2, width, height);
+      const centerY = 1080 * 0.9;
+      ctx.beginPath();
+      ctx.roundRect(240, centerY - 44, 600, 88, 26);
+      ctx.fillStyle = '#101114';
+      ctx.fill();
+      ctx.strokeStyle = '#c8a45d';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#c8a45d';
+      for (const x of [280, 800]) {
+        ctx.beginPath();
+        ctx.moveTo(x, centerY - 13);
+        ctx.lineTo(x + 8, centerY);
+        ctx.lineTo(x, centerY + 13);
+        ctx.lineTo(x - 8, centerY);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 44px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = 'ltr';
+      ctx.fillText('teklimakan.com', 540, centerY);
+      return canvas.toDataURL('image/jpeg', 0.85);
+    }
+
     // تاۋار جەدۋىلىنى ساقلاش (ماركا نامى ۋە تىل بىلەن)
     const productForm = document.getElementById('productForm');
     if (productForm) {
@@ -7010,12 +7056,24 @@ document.addEventListener('DOMContentLoaded', () => {
             : (typeof transliterateToSlug === 'function' ? transliterateToSlug(nameUg) : '');
           const finalSlug = slugVal || autoSlug;
 
+          const existingProduct = id ? window.appStore.getProductById(id) : null;
           const translations = {
+            ...existingProduct?.translations,
             ug: { name: nameUg, description: descUg, category: category, unit: unit, badge: badge },
             tr: { name: nameTr, description: descTr, category: categoryTr, unit: unitTr, badge: badgeTr },
             en: { name: nameEn, description: descEn, category: categoryEn, unit: unitEn, badge: badgeEn },
             slug: finalSlug
           };
+
+          if (!id || existingProduct?.image !== image) {
+            // A failed replacement must not leave a stale card for the previous image.
+            delete translations.share_image_ug;
+            try {
+              translations.share_image_ug = await generateBrandedShareCardDataUrl(image);
+            } catch (shareErr) {
+              console.warn('Share card generation skipped:', shareErr);
+            }
+          }
 
           const data = {
             name: nameUg,

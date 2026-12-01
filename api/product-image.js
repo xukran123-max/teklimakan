@@ -18,7 +18,7 @@ module.exports = async function handler(req, res) {
     const cleanIdWithPrefix = cleanId.startsWith('PRD-') ? cleanId : `PRD-${cleanId}`;
 
     // 1. Fetch product image from Supabase
-    const queryUrl = `${SUPABASE_URL}/rest/v1/products?or=(id.eq.${encodeURIComponent(cleanId)},id.eq.${encodeURIComponent(cleanIdWithPrefix)})&select=id,image&limit=1`;
+    const queryUrl = `${SUPABASE_URL}/rest/v1/products?or=(id.eq.${encodeURIComponent(cleanId)},id.eq.${encodeURIComponent(cleanIdWithPrefix)})&select=id,image,translations&limit=1`;
     const response = await fetch(queryUrl, {
       headers: {
         'apikey': SUPABASE_ANON_KEY,
@@ -31,11 +31,13 @@ module.exports = async function handler(req, res) {
     }
 
     const rows = await response.json();
-    if (!rows || rows.length === 0 || !rows[0].image) {
+    const image = req.query.variant === 'share-ug' && rows?.[0]?.translations?.share_image_ug
+      ? rows[0].translations.share_image_ug : rows?.[0]?.image;
+    if (!image) {
       return res.redirect(302, `${baseUrl}/images/share-cover-v2.jpg`);
     }
 
-    const img = rows[0].image.trim();
+    const img = image.trim();
 
     // 2. Base64 data URL (extract mime and decode to binary buffer directly - 200 OK)
     if (img.startsWith('data:image/')) {

@@ -5,17 +5,19 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const product = { id: 'PRD-TEST', name: 'سىناق تاۋار', price: 850, old_price: 1200 };
+const product = { id: 'PRD-TEST', name: 'سىناق تاۋار', price: 850, old_price: 1200, stock: 1, image: 'images/test.jpg' };
 
 // Isolated modules: no real credentials, filesystem writes, or network access.
-function setup({ stored = {}, readOnly = true, failRead = false, failPatch = false, missing = false } = {}) {
-  let translations = { ug: { name: 'ساقلىنىدىغان نام' }, system_auto_push_paused: true, system_social_settings: stored };
+function setup({ stored = {}, readOnly = true, failRead = false, failPatch = false, missing = false,
+  history = [], products = [product], staticLocal = false, staticRemote = false } = {}) {
+  let translations = { ug: { name: 'ساقلىنىدىغان نام' }, system_auto_push_paused: true, system_social_settings: stored, system_social_history: history };
+  const rows = structuredClone(products);
   const calls = [];
   const writes = [];
   const pushCalls = [];
   const env = { META_PAGE_ACCESS_TOKEN: 'env-secret-token', META_FACEBOOK_PAGE_ID: 'test-page' };
   const fakeFs = {
-    existsSync: () => true,
+    existsSync: file => file.includes(`${path.sep}images${path.sep}products${path.sep}`) ? staticLocal : true,
     readFileSync: () => JSON.stringify({ accessToken: 'local-secret-token' }),
     writeFileSync(file, body) {
       writes.push({ file, body });
@@ -24,6 +26,10 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
   };
   const fetch = async (url, options = {}) => {
     calls.push({ url, ...options });
+    if (options.method === 'HEAD') {
+      assert.match(url, /^https:\/\/teklimakan.com\/images\/products\/PRD-\d+-share-ug.jpg$/);
+      return { ok: staticRemote };
+    }
     assert.ok(url.includes('/rest/v1/'), 'Only mocked Supabase requests are allowed');
     if (url.endsWith('/products?id=eq.PRD-226')) {
       if (options.method === 'PATCH') {
@@ -32,9 +38,14 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
       }
       return { ok: !failRead, json: async () => missing ? [] : [{ translations }] };
     }
-    assert.ok(url.includes('/push_broadcast_logs?'));
-    assert.equal(options.method, undefined, 'Dry runs must never write broadcast logs');
-    return { ok: true, json: async () => [] };
+    if (url.includes('/products?select=')) return { ok: true, json: async () => rows };
+    const row = rows.find(p => url.endsWith(`/products?id=eq.${encodeURIComponent(p.id)}`));
+    assert.ok(row, `Unexpected Supabase request: ${url}`);
+    if (options.method === 'PATCH') {
+      if (!failPatch) row.translations = JSON.parse(options.body).translations;
+      return { ok: !failPatch };
+    }
+    return { ok: !failRead, json: async () => [row] };
   };
   function load(relative, dependencies) {
     const module = { exports: {} };
@@ -44,7 +55,7 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
         assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency: ${name}`);
         return dependencies[name];
       },
-      process: { env }, fetch, console: { warn() {}, error() {} }, Intl, Date, setTimeout
+      process: { env }, fetch, console: { warn() {}, error() {} }, Intl, Date, setTimeout, AbortSignal
     }, { filename: relative });
     return module.exports;
   }
@@ -63,8 +74,171 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
     await handler({ method, body, query, url }, res);
     return res;
   }
-  return { meta, request, calls, writes, pushCalls, translations: () => translations };
+  return { meta, request, calls, writes, pushCalls, rows, translations: () => translations };
 }
+
+test('social image resolution prefers regenerated cards over static and uses static cards otherwise', async () => {
+  for (const options of [{ staticLocal: true }, { staticRemote: true }]) {
+    const ctx = setup(options);
+    const regenUrl = await ctx.meta.resolveSocialImageUrl({ ...product, id: 'prd-123', translations: { share_image_ug: 'data:image/jpeg;base64,/9j/' } });
+    assert.equal(regenUrl, 'https://teklimakan.com/api/product-image?id=prd-123&variant=share-ug');
+    assert.equal(ctx.calls.length, 0);
+
+    const staticUrl = await ctx.meta.resolveSocialImageUrl({ ...product, id: 'prd-123', translations: {} });
+    assert.equal(staticUrl, 'https://teklimakan.com/images/products/PRD-123-share-ug.jpg');
+    assert.equal(ctx.calls.length, options.staticLocal ? 0 : 1);
+  }
+});
+
+test('social image resolution falls through to stored cards and clean catalog URLs', async () => {
+  const ctx = setup();
+  const cases = [
+    [{ id: 'PRD-123', translations: { share_image_ug: 'data:image/jpeg;base64,/9j/' } }, 'https://teklimakan.com/api/product-image?id=PRD-123&variant=share-ug'],
+    [{ translations: { share_image_ug: 'images/card.jpg' } }, 'https://teklimakan.com/api/product-image?id=PRD-TEST&variant=share-ug'],
+    [{ translations: { share_image_ug: 'https://cdn.example/card.jpg' } }, 'https://cdn.example/card.jpg'],
+    [{ image: 'data:image/jpeg;base64,/9j/' }, 'https://teklimakan.com/api/product-image?id=PRD-TEST'],
+    [{ image: 'http://cdn.example/product.jpg' }, 'https://cdn.example/product.jpg'],
+    [{ image: '/images/product.jpg' }, 'https://teklimakan.com/images/product.jpg']
+  ];
+  for (const [patch, expected] of cases) assert.equal(await ctx.meta.resolveSocialImageUrl({ ...product, ...patch }), expected);
+});
+
+test('durable history preserves translations, caps entries and merges PRD-226 into one PATCH', async () => {
+  for (const id of ['PRD-226', 'PRD-TEST']) {
+    const timestamp = new Date().toISOString();
+    const history = Array.from({ length: 30 }, (_, i) => ({ timestamp: '2020-01-01T00:00:00Z', product_id: String(i) }));
+    const ctx = setup({ history, products: [{ ...product, translations: { ug: { name: 'ئەسلى نام' }, custom: true } }] });
+    const record = await ctx.meta.recordSocialBroadcastToSupabase({
+      product: { ...product, id }, dispatchResults: { instagram: { url: 'https://instagram.com/p/test', mediaId: 'ig1' }, facebook: { url: 'https://facebook.com/test', postId: 'fb1' } },
+      imageUrl: 'https://teklimakan.com/card.jpg', timestamp
+    });
+    const patches = ctx.calls.filter(call => call.method === 'PATCH');
+    assert.equal(patches.length, id === 'PRD-226' ? 1 : 2);
+    const tr = ctx.translations();
+    assert.equal(tr.system_social_history.length, 30);
+    assert.equal(tr.system_social_history[0].product_id, id);
+    assert.equal(tr.system_social_history[0].type, 'meta_social_broadcast');
+    assert.equal(tr.system_social_history[0].instagram_media_id, 'ig1');
+    assert.equal(tr.system_social_history[0].facebook_post_id, 'fb1');
+    assert.equal(tr.system_social_history[0].image_url, 'https://teklimakan.com/card.jpg');
+    assert.equal(tr.ug.name, 'ساقلىنىدىغان نام');
+    assert.equal(tr.system_auto_push_paused, true);
+    assert.deepEqual(tr.system_social_settings, {});
+    const posted = id === 'PRD-226' ? tr : ctx.rows[0].translations;
+    assert.equal(posted.last_social_posted_at, timestamp);
+    assert.equal(posted.last_social_posted_date, ctx.meta.getIstanbulDateString(new Date(timestamp)));
+    if (id !== 'PRD-226') {
+      assert.equal(posted.custom, true);
+      assert.equal(posted.ug.name, 'ئەسلى نام');
+    }
+    const status = await ctx.meta.getSocialDailyStatus();
+    assert.equal(status.sentToday, true);
+    assert.equal(status.record.timestamp, record.timestamp);
+    assert.equal(status.recentLogs.length, 30);
+  }
+});
+
+test('social status matches Istanbul dates across UTC midnight and ignores older history', async () => {
+  const ctx = setup({ history: [{ timestamp: '2020-01-01T00:00:00Z' }] });
+  assert.equal((await ctx.meta.getSocialDailyStatus()).sentToday, false);
+  assert.equal(ctx.meta.getIstanbulDateString(new Date('2026-12-01T21:30:00Z')), '2026-12-02');
+});
+
+test('social rotation skips recent posts, today markers, default images and inactive products', async () => {
+  const now = Date.now();
+  const daysAgo = days => new Date(now - days * 86400000).toISOString();
+  const candidates = [
+    { ...product, id: 'recent', translations: { last_social_posted_at: daysAgo(2) } },
+    { ...product, id: 'today', translations: { last_social_posted_date: setup().meta.getIstanbulDateString() } },
+    { ...product, id: 'default', image: 'images/default_product.jpg' },
+    { ...product, id: 'inactive', stock: 0 },
+    { ...product, id: 'eligible', image: '', translations: { share_image_ug: 'data:image/jpeg;base64,/9j/', last_social_posted_at: daysAgo(31) } }
+  ];
+  assert.equal((await setup({ products: candidates }).meta.getNextSocialRotationalProduct()).id, 'eligible');
+  assert.equal((await setup({ products: [candidates[0], { ...product, id: 'oldest', translations: { last_social_posted_at: daysAgo(10) } }] }).meta.getNextSocialRotationalProduct()).id, 'oldest');
+  assert.equal(await setup({ products: [] }).meta.getNextSocialRotationalProduct(), null);
+});
+
+test('product-image serves share JPEG binary and preserves catalog fallbacks', async () => {
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  for (const [share, image, expected] of [
+    [`data:image/jpeg;base64,${bytes.toString('base64')}`, null, bytes],
+    [undefined, 'images/catalog.jpg', 'https://teklimakan.com/images/catalog.jpg'],
+    ['https://cdn.example/card.jpg', 'images/catalog.jpg', 'https://cdn.example/card.jpg'],
+    ['http://cdn.example/card.jpg', null, 'http://cdn.example/card.jpg'],
+    ['/images/share.jpg', null, 'https://teklimakan.com/images/share.jpg']
+  ]) {
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'api/product-image.js'), 'utf8'), {
+      module, Buffer, console,
+      fetch: async url => {
+        assert.match(url, /select=id,image,translations/);
+        return { ok: true, json: async () => [{ image, translations: { share_image_ug: share } }] };
+      }
+    });
+    const res = {
+      headers: {}, setHeader(key, value) { this.headers[key] = value; },
+      status(code) { this.statusCode = code; return this; },
+      send(body) { this.body = body; }, redirect(code, url) { this.statusCode = code; this.url = url; }
+    };
+    await module.exports({ headers: {}, query: { id: 'PRD-123', variant: 'share-ug' } }, res);
+    if (Buffer.isBuffer(expected)) {
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.body, expected);
+      assert.equal(res.headers['Content-Type'], 'image/jpeg');
+      assert.equal(res.headers['Content-Length'], bytes.length);
+      assert.equal(res.headers['Cache-Control'], 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+    } else {
+      assert.equal(res.statusCode, 302);
+      assert.equal(res.url, expected);
+    }
+  }
+});
+
+test('branded card fits portrait and landscape images and exports a separate JPEG', async () => {
+  const source = fs.readFileSync(path.join(root, 'js/admin.js'), 'utf8');
+  const helper = source.slice(source.indexOf('    async function generateBrandedShareCardDataUrl('), source.indexOf('    // تاۋار جەدۋىلىنى ساقلاش'));
+  for (const [width, height] of [[400, 800], [1600, 400]]) {
+    const calls = [];
+    const ctx = new Proxy({}, { get: (target, key) => target[key] || ((...args) => calls.push([key, ...args])) });
+    const canvas = { getContext: () => ctx, toDataURL: (...args) => { calls.push(['export', ...args]); return 'data:image/jpeg;base64,test'; } };
+    const sandbox = {
+      document: { createElement: () => canvas }, setTimeout, clearTimeout,
+      Image: class {
+        constructor() { this.naturalWidth = width; this.naturalHeight = height; }
+        set src(value) { this.source = value; this.onload(); }
+      }
+    };
+    vm.runInNewContext(`${helper}; this.generate = generateBrandedShareCardDataUrl;`, sandbox);
+    assert.equal(await sandbox.generate('data:image/png;base64,original'), 'data:image/jpeg;base64,test');
+    assert.equal(canvas.width, 1080);
+    assert.equal(canvas.height, 1080);
+    const [, , x, y, w, h] = calls.find(call => call[0] === 'drawImage');
+    assert.ok(w <= 1080 && h <= 1080 * 0.88);
+    assert.equal(w / h, width / height);
+    assert.equal(x, (1080 - w) / 2);
+    assert.equal(y, (1080 * 0.88 - h) / 2);
+    assert.deepEqual(calls.find(call => call[0] === 'fillText'), ['fillText', 'teklimakan.com', 540, 972]);
+    assert.equal(ctx.direction, 'ltr');
+    assert.deepEqual(calls.at(-1), ['export', 'image/jpeg', 0.85]);
+  }
+});
+
+test('social preview falls back from static card to share endpoint to catalog image', () => {
+  const source = fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8');
+  const helper = source.slice(source.indexOf('  function updateSocialPreview()'), source.indexOf('  // 11.'));
+  const preview = {};
+  vm.runInNewContext(`${helper}; updateSocialPreview();`, {
+    allProducts: [{ ...product, id: 'prd-123' }],
+    document: { getElementById: id => id === 'socialProductSelect' ? { value: 'prd-123' } : id === 'socialPreviewImage' ? preview : null }
+  });
+  assert.equal(preview.src, 'https://teklimakan.com/images/products/PRD-123-share-ug.jpg');
+  preview.onerror();
+  assert.equal(preview.src, '/api/product-image?id=prd-123&variant=share-ug');
+  preview.onerror();
+  assert.equal(preview.src, product.image);
+  assert.equal(preview.onerror, null);
+});
 
 test('social_only GET runs social dry-run without status payload, FCM or WhatsApp', async () => {
   const ctx = setup();

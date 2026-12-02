@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { performance } = require('node:perf_hooks');
 
 const root = path.resolve(__dirname, '..');
 const product = { id: 'PRD-TEST', name: 'سىناق تاۋار', price: 850, old_price: 1200, stock: 1, image: 'images/test.jpg' };
@@ -302,6 +303,222 @@ test('caption retains formatted original price for a 1200 to 850 discount', () =
   const { meta } = setup();
   assert.match(meta.generateSocialCaption(product), /₺850 \(ئەسلى باھاسى: ₺1,200\)/);
   assert.doesNotMatch(meta.generateSocialCaption({ ...product, old_price: 800 }), /ئەسلى باھاسى/);
+});
+
+function assertContactFree(caption) {
+  assert.doesNotMatch(caption, /https?:\/\/|www\.|whats\s*app/i);
+  assert.doesNotMatch(caption, /(?:[\p{L}\p{N}_-]+\.)+[a-z]{2,}|\.(?:com|net|org|online|tr)\b/iu);
+  assert.doesNotMatch(caption, /\+?\p{Nd}(?:[\s().-]*\p{Nd}){6,}/u);
+  assert.doesNotMatch(caption, /<[^>]*>/);
+}
+
+test('default social caption has the requested Uyghur copy without links or contacts', () => {
+  const caption = setup().meta.generateSocialCaption(product);
+  assert.equal(caption, [
+    '✨ بۈگۈنكى ئېسىل تاللانما: سىناق تاۋار',
+    '🏷️ ماركىسى: تەكلىماكان شىپا',
+    '💰 باھاسى: ₺850 (ئەسلى باھاسى: ₺1,200)',
+    '',
+    '🌿 ئالاھىدىلىكى:',
+    'ساپ، ئەسلى تەبىئىي مىللىي مەھسۇلات.',
+    '',
+    '🛒 زاكاز قىلىش ئۈچۈن بىيو (Bio) دىكى ئۇلانمىدىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.',
+    '',
+    '🚚 تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!',
+    '',
+    '#تەكلىماكان #ئۇيغۇر_تېبابىتى #مىللىي_مەھسۇلات #تەبىئىي_شىپا #teklimakan #uyghurfood #istanbul'
+  ].join('\n'));
+  assertContactFree(caption);
+});
+
+test('every dynamic caption field strips embedded links, domains and phone contacts', () => {
+  const { meta } = setup();
+  const contacts = [
+    'https://teklimakan.com/p/prd-100', 'http://example.net/product',
+    'www.example.com', 'teklimakan.online', 'teklimakan.com',
+    'shop.example.org/order', 'example.tr', 'example.com.tr', 'EXAMPLE.COM',
+    'https://wa.me/905550716031', 'ftp://example.net/catalog',
+    '0555 160 9999', '+90 555 071 6031', '05551609999', '+905550716031',
+    '0555/160/9999', '+90/555/160/9999', '555-160-9999', '555-1600',
+    'مثال.إختبار', 'teklimakan.com/p/123',
+    '+90 (555) 071-6031', '0555.160.9999', 'WhatsApp: 0555 160 9999',
+    '٠٥٥٥ ١٦٠ ٩٩٩٩', 'www&#46;example&#46;com',
+    '&lt;b&gt;https://teklimakan.com/p/prd-100&lt;/b&gt;',
+    'WhatsApp: &#43;90 555 071 6031', 'WhatsApp: 5551600',
+    'www.teklimakan.online/p/1', 't.me/teklimakan', 'wa.me/905551609999',
+    'shop.tr', 'bit.ly/x', '0090 555 160 9999'
+  ];
+  for (const field of ['name', 'brand', 'description']) {
+    for (const translated of [false, true]) {
+      for (const contact of contacts) {
+        const fields = { [field]: `<b>ساپ</b>  ${contact}\n  <em>مەھسۇلات</em>` };
+        const input = translated
+          ? { ...product, [field]: 'ئىشلىتىلمەيدىغان تېكىست', translations: { ug: fields } }
+          : { ...product, ...fields };
+        const caption = meta.generateSocialCaption(input);
+        assertContactFree(caption);
+        assert.ok(caption.includes('ساپ مەھسۇلات'), `${field}: ${contact}`);
+        assert.doesNotMatch(caption, /ئىشلىتىلمەيدىغان تېكىست/);
+      }
+    }
+  }
+});
+
+test('caption sanitizes before truncation and supplies fallbacks for emptied fields', () => {
+  const { meta } = setup();
+  const unsafe = 'https://teklimakan.com/p/prd-100 WhatsApp 0555 160 9999';
+  const empty = meta.generateSocialCaption({ ...product, name: unsafe, brand: unsafe, description: unsafe });
+  assertContactFree(empty);
+  assert.match(empty, /تاللانما: تەبىئىي مەھسۇلات/);
+  assert.match(empty, /ماركىسى: تەكلىماكان شىپا/);
+  assert.match(empty, /ساپ، ئەسلى تەبىئىي مىللىي مەھسۇلات\./);
+  const long = meta.generateSocialCaption({ ...product, description: `${unsafe} ${'ساپ '.repeat(100)} ${unsafe}` });
+  assertContactFree(long);
+  const description = long.split('🌿 ئالاھىدىلىكى:\n')[1].split('\n')[0];
+  assert.ok(description.length <= 300);
+  assert.equal(description, description.trim());
+});
+
+test('publication dry-run uses sanitized default captions and preserves custom captions', async () => {
+  const ctx = setup();
+  const unsafeProduct = { ...product, name: 'ساپ https://teklimakan.com/p/prd-100 +90 555 071 6031' };
+  const result = await ctx.meta.publishToSocialChannels({ product: unsafeProduct, dryRun: true, force: true });
+  assert.equal(result.caption, ctx.meta.generateSocialCaption(unsafeProduct));
+  assertContactFree(result.caption);
+  const customCaption = 'ساپ مەھسۇلات\nئۇچۇر يېزىڭ.';
+  const custom = await ctx.meta.publishToSocialChannels({ product, customCaption, dryRun: true, force: true });
+  assert.equal(custom.caption, customCaption);
+  assertContactFree(ctx.meta.generateSocialCaption(unsafeProduct));
+  assert.equal(ctx.writes.length, 0);
+});
+
+test('sanitizer preserves decimals, weights, counts and sentence periods', () => {
+  const { sanitizeSocialText } = setup().meta;
+  for (const text of ['1.5 2.5 3.5 4.5', '1.5 كىلوگرام', '500 گرام', '1250000',
+    '1.25 كىلوگرام', 'ساپ. مەھسۇلات', '500 گرام 1250000',
+    'ساپ.مەھسۇلات', '500 / 1000', '1.250.000', '١.٢٥٠.٠٠٠', '۱.۲۵۰.۰۰۰']) {
+    assert.equal(sanitizeSocialText(text), text);
+  }
+  assert.equal(sanitizeSocialText('1.5 0555/160/9999 2.5'), '1.5 2.5');
+});
+
+test('sanitizer distinguishes punctuation and quantities from explicit contacts', () => {
+  const { sanitizeSocialText } = setup().meta;
+  for (const contact of ['teklimakan.com', 'example.photography', 'تەكلىماكان.com', 'www.teklimakan.online/p/1',
+    't.me/teklimakan', 'wa.me/905551609999', 'مثال.إختبار',
+    'example.xn--kgbechtv', 'example.com:8080/path?query#hash',
+    '0555 160 9999', '0555/160/9999', '0555.160.9999', '+90 555 071 6031',
+    '05551609999', '555-160-9999', '0090 555 160 9999',
+    'WhatsApp: 5551600', 'ۋاتساپ: 5551600', 'تېلېفون: 5551600',
+    'tel: 5551600', 'phone: 5551600', 'WhatsApp: 1.250.000',
+    '0500 / 1000', '+500 / 1000', '55555 / 16000']) {
+    assert.equal(sanitizeSocialText(contact), '', contact);
+    assert.equal(sanitizeSocialText(`ساپ ${contact} مەھسۇلات`), 'ساپ مەھسۇلات', contact);
+  }
+  for (const text of ['ساپ.مەھسۇلات', '500 / 1000', '1.250.000']) {
+    assert.equal(sanitizeSocialText(text), text);
+    assert.equal(sanitizeSocialText(`ساپ ${text} مەھسۇلات`), `ساپ ${text} مەھسۇلات`);
+  }
+});
+
+test('sanitizer removes colon-attached URLs and accented Latin domains', () => {
+  const { sanitizeSocialText } = setup().meta;
+  for (const contact of ['ئۇلانما:https://teklimakan.com/p/1', 'ئۇلانما:teklimakan.com',
+    'ئۇلانما：www.teklimakan.com/p/1', 'ئۇلانما：www.teklimakan.com',
+    'ئۇلانما：https://teklimakan.com/p/1', 'ئۇلانما：teklimakan.com',
+    'ئۇلانما:www.teklimakan.com', 'café.com', 'ئۇلانما:café.com', 'münchen.de']) {
+    assert.equal(sanitizeSocialText(contact), '', contact);
+    assert.equal(sanitizeSocialText(`ساپ ${contact} مەھسۇلات`), 'ساپ مەھسۇلات', contact);
+  }
+  assert.equal(sanitizeSocialText('ساپ.مەھسۇلات'), 'ساپ.مەھسۇلات');
+});
+
+test('sanitizer preserves price ranges, dates and short quantities while removing dotted phones', () => {
+  const { sanitizeSocialText } = setup().meta;
+  for (const text of ['1250 - 1500', '12500 - 1500', '2026/12/02', '02/12/2026',
+    '2026-12-02', '02-12-2026', '2026/1/2', '2/1/2026',
+    '1.5', '12.50', '1234.50', '1.250.000', '25.000', '500.000']) {
+    assert.equal(sanitizeSocialText(text), text);
+    assert.equal(sanitizeSocialText(`ساپ ${text} مەھسۇلات`), `ساپ ${text} مەھسۇلات`);
+  }
+  for (const phone of ['555.160.999', '055516099.99', '+1250 - 1500',
+    '0250 - 1500', '125000 - 150000']) {
+    assert.equal(sanitizeSocialText(phone), '', phone);
+    assert.equal(sanitizeSocialText(`ساپ ${phone} مەھسۇلات`), 'ساپ مەھسۇلات', phone);
+  }
+  assert.equal(sanitizeSocialText('0555/160/9999 2026/12/02 0555/160/9999'), '2026/12/02');
+});
+
+test('sanitizer collapses long whitespace before contact matching', () => {
+  const { sanitizeSocialText } = setup().meta;
+  sanitizeSocialText('phone !');
+  const text = 'phone' + ' '.repeat(40000) + '!';
+  const start = performance.now();
+  const sanitized = sanitizeSocialText(text);
+  const elapsed = performance.now() - start;
+  assert.equal(sanitized, 'phone !');
+  assert.ok(elapsed < 50, `40000 spaces took ${elapsed.toFixed(2)}ms`);
+});
+
+test('sanitizer scans long words and malformed tokens in linear time', () => {
+  const { sanitizeSocialText } = setup().meta;
+  sanitizeSocialText('ساپ');
+  for (const size of [20000, 50000]) {
+    const text = 'a'.repeat(size);
+    const start = performance.now();
+    const sanitized = sanitizeSocialText(text);
+    const elapsed = performance.now() - start;
+    assert.equal(sanitized, text);
+    assert.ok(elapsed < 200, `${size} letters took ${elapsed.toFixed(2)}ms`);
+  }
+  for (const text of ['<'.repeat(20000), '1'.repeat(20000), 'a.'.repeat(10000)]) {
+    const start = performance.now();
+    sanitizeSocialText(text);
+    assert.ok(performance.now() - start < 200);
+  }
+});
+
+test('admin preview default and selected title and caption contain no contacts', () => {
+  const source = fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8');
+  const helper = source.slice(source.indexOf('  function sanitizeSocialText('), source.indexOf('  // 11.'));
+  // The browser cannot import the server module; keep both implementations identical.
+  const server = fs.readFileSync(path.join(root, 'lib/meta-service.js'), 'utf8');
+  assert.equal(helper.slice(0, helper.indexOf('  function updateSocialPreview()')).replace(/^  /gm, ''),
+    server.slice(server.indexOf('function sanitizeSocialText('), server.indexOf('function generateSocialCaption(')));
+  const select = { value: '' };
+  const caption = { textContent: '' };
+  const title = { textContent: '' };
+  const sandbox = {
+    allProducts: [product],
+    document: { getElementById: id => id === 'socialProductSelect' ? select : id === 'socialPreviewCaption' ? caption : id === 'socialPreviewTitle' ? title : null }
+  };
+  vm.runInNewContext(`${helper}; updateSocialPreview();`, sandbox);
+  assert.equal(caption.textContent, 'سۈرەت، باھا ۋە تونۇشتۇرۇش تېكىستى (ئۇلانمىسىز) Meta گە دەل ۋاقتىدا چىقىرىلىدۇ.');
+  assertContactFree(caption.textContent);
+  assert.equal(title.textContent, 'بۈگۈنكى تاللانغان تاۋار ئاپتوماتىك قاچىلىنىدۇ');
+  select.value = product.id;
+  vm.runInNewContext('updateSocialPreview();', sandbox);
+  assert.equal(caption.textContent, '💰 باھاسى: ₺850\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n#تەكلىماكان #ئۇيغۇر_تېبابىتى');
+  assertContactFree(caption.textContent);
+  assert.equal(title.textContent, `✨ ${product.name}`);
+  for (const contact of ['https://teklimakan.com/p/123', 'teklimakan.com/p/123',
+    'مثال.إختبار', '0555/160/9999', '+90/555/160/9999', 'WhatsApp: 0555 160 9999',
+    'www&#46;example&#46;com', 'WhatsApp: 5551600']) {
+    sandbox.allProducts = [{ ...product, name: `ساپ ${contact} مەھسۇلات` }];
+    vm.runInNewContext('updateSocialPreview();', sandbox);
+    assert.equal(title.textContent, '✨ ساپ مەھسۇلات', contact);
+  }
+  sandbox.allProducts = [{ ...product, name: 'WhatsApp 05551609999' }];
+  vm.runInNewContext('updateSocialPreview();', sandbox);
+  assert.equal(title.textContent, '✨ تەبىئىي مەھسۇلات');
+  sandbox.allProducts = [{ ...product, name: '1.5 كىلوگرام' }];
+  vm.runInNewContext('updateSocialPreview();', sandbox);
+  assert.equal(title.textContent, '✨ 1.5 كىلوگرام');
+  for (const text of ['ساپ.مەھسۇلات', '500 / 1000', '1.250.000']) {
+    sandbox.allProducts = [{ ...product, name: text }];
+    vm.runInNewContext('updateSocialPreview();', sandbox);
+    assert.equal(title.textContent, `✨ ${text}`);
+  }
 });
 
 test('GET loads persisted schedule without trusting secret fields from Supabase', async () => {

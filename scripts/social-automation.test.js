@@ -284,7 +284,7 @@ test('Vercel has exactly the separate daily social and push crons', () => {
   const config = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
   assert.deepEqual(config.crons, [
     { path: '/api/daily-broadcast?action=social_only', schedule: '30 16 * * *' },
-    { path: '/api/daily-broadcast?action=push_only', schedule: '30 17 * * *' }
+    { path: '/api/daily-broadcast?action=push_only', schedule: '30 14 * * *' }
   ]);
 });
 

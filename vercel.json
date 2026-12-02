@@ -125,7 +125,7 @@
     },
     {
       "path": "/api/daily-broadcast?action=push_only",
-      "schedule": "30 17 * * *"
+      "schedule": "30 14 * * *"
     }
   ]
 }

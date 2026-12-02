@@ -5,7 +5,7 @@
  * ================================================================
  * 1. 30 كۈن ئىچىدە تەكرارلانماسلىق كاپالىتى (30-Day Anti-Duplicate Engine).
  * 2. ئەگەر 30 كۈن ئىچىدە ئېلان قىلىپ بولۇنغان بولسا ئەسكەرتىش بېرىش (Exhaustion Alert).
- * 3. بىر كۈن ئۇيغۇرچە (teklimakan.com)، ئەتىسى تۈركچە (teklimakan.online) نۆۋەتلىشىش.
+ * 3. پەقەت teklimakan.com ئۈچۈن ئۇيغۇرچە ئېلان چىقىرىش.
  * 4. مەجبۇرىي ئورگان ئاخىرقى خەتلىرى (Mandatory Official Footers).
  * 5. ھەركۈنى كەچ سائەت 20:30 دا قەرەللىك ئېلان چىقىرىش.
  */
@@ -14,7 +14,6 @@
   'use strict';
 
   const SITE_UG_URL = 'https://teklimakan.com';
-  const SITE_TR_URL = 'https://www.teklimakan.online';
   const DEFAULT_WHATSAPP_GROUP_LINK = 'https://chat.whatsapp.com/HSer7ggKO9iCvjUShuCmmW';
   const STORAGE_KEY_HISTORY = 'teklimakan_whatsapp_broadcast_history';
   const STORAGE_KEY_LAST_DAILY = 'teklimakan_last_daily_broadcast';
@@ -47,15 +46,10 @@
       .slice(0, 75);
   }
 
-  function getProductCanonicalUrl(product, lang = 'ug') {
-    if (!product || !product.id) return lang === 'tr' ? SITE_TR_URL : SITE_UG_URL;
-    const base = lang === 'tr' ? SITE_TR_URL : SITE_UG_URL;
-    let name = '';
-    if (lang === 'tr') {
-      name = (product.translations && product.translations.tr && product.translations.tr.name) || product.name || '';
-    } else {
-      name = product.name || (product.translations && product.translations.ug && product.translations.ug.name) || '';
-    }
+  function getProductCanonicalUrl(product) {
+    if (!product || !product.id) return SITE_UG_URL;
+    const base = SITE_UG_URL;
+    const name = (product.translations && product.translations.ug && product.translations.ug.name) || product.name || '';
     const slug = transliterateToSlug(name);
     const pid = String(product.id).toLowerCase();
     if (slug) {
@@ -148,24 +142,6 @@
     ].join('\n');
   }
 
-  /**
-   * 📜 مەجبۇرىي تۈركچە ئاخىرقى خەتلەر (Mandatory Turkish Footer)
-   */
-  function getMandatoryTurkishFooter() {
-    return [
-      'Kampanyalar için takipte kalın ',
-      '',
-      'instagram.com/teklimakan.online',
-      '',
-      'Destek ve satış hattımız ',
-      '05551609999',
-      '',
-      'www.teklimakan.online',
-      '',
-      '#teklimakan_online'
-    ].join('\n');
-  }
-
   // ==================== 🛡️ 30 كۈنلۈك تارىخ ۋە تەكرارلىقنى توسۇش مۇلازىمىتى ====================
 
   function getBroadcastHistory() {
@@ -194,7 +170,7 @@
     const entry = {
       product_id: product.id,
       product_name: product.name || product.id,
-      lang: lang,
+      lang: 'ug',
       date: new Date().toISOString().slice(0, 10),
       timestamp: Date.now()
     };
@@ -222,20 +198,8 @@
     return false;
   }
 
-  /**
-   * 🔄 كېيىنكى قېتىملىق تىلنى ئاپتوماتىك نۆۋەتلەشتۈرۈش (بىر كۈن ئۇيغۇرچە، ئەتىسى تۈركچە)
-   */
   function getNextBroadcastLanguage() {
-    const history = getBroadcastHistory();
-    // ئاخىرقى كۈندىلىك ئېلاننىڭ تىلىنى تېپىش
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (history[i].lang) {
-        return history[i].lang === 'ug' ? 'tr' : 'ug';
-      }
-    }
-    // تارىخ بوش بولسا كۈن بويىچە نۆۋەتلەشتۈرۈش
-    const day = new Date().getDate();
-    return (day % 2 === 1) ? 'ug' : 'tr';
+    return 'ug';
   }
 
   /**
@@ -281,91 +245,46 @@
   function formatProductBroadcastText(product, customOptions = {}) {
     if (!product) return '';
 
-    const lang = customOptions.lang || (customOptions.isTurkish ? 'tr' : 'ug');
-    const isDaily = customOptions.isDaily !== false;
     const price = product.price ? Number(product.price).toLocaleString('en-US') : '0';
     const oldPrice = product.oldPrice || product.old_price;
 
-    if (lang === 'tr') {
-      // 🇹🇷 TÜRKÇE MESAJ METNİ
-      const trData = (product.translations && product.translations.tr) || {};
-      const name = trData.name || 'Doğal Ürün';
-      let brand = trData.brand || product.brand || 'Teklimakan Doğal';
-      if (/[\u0600-\u06FF]/.test(brand)) {
-        brand = 'Teklimakan Doğal';
-      }
-      const category = trData.category || product.category || 'Doğal Şifa Ürünleri';
-      const unit = trData.unit || product.unit || '1 Adet';
-      const desc = cleanDescription(trData.description || product.description);
-      const url = getProductCanonicalUrl(product, 'tr');
+    // 🌿 ئۇيغۇرچە ئۇچۇر تېكىستى
+    const ugData = (product.translations && product.translations.ug) || {};
+    const name = ugData.name || product.name || 'يېڭى مەھسۇلات';
+    const brand = ugData.brand || product.brand || 'تەكلىماكان تەبىئىي تاللانمىسى';
+    const category = ugData.category || product.category || 'ئۇيغۇر تىبابىتى';
+    const unit = ugData.unit || product.unit || '1 دانە';
+    const desc = cleanDescription(ugData.description || product.description);
+    const url = getProductCanonicalUrl(product, 'ug');
 
-      let priceText = `₺${price}`;
-      if (oldPrice && Number(oldPrice) > Number(product.price)) {
-        priceText = `₺${price}  ~(Eski Fiyat: ₺${Number(oldPrice).toLocaleString('en-US')})~`;
-      }
-
-      const lines = [
-        `📦 *Ürün:* ${name}`,
-        `🏷️ *Marka:* ${brand}`,
-        `💰 *Fiyat:* ${priceText}`,
-        `⚖️ *Birim:* ${unit}`,
-        `📂 *Kategori:* ${category}`,
-        ''
-      ];
-
-      if (desc) {
-        lines.push('✨ *Özellikleri ve Faydaları:*');
-        lines.push(desc);
-        lines.push('');
-      }
-
-      lines.push('🛒 *Detaylar ve Doğrudan Sipariş:*');
-      lines.push(url);
-      lines.push('');
-      lines.push('🚚 *Türkiye geneli hızlı ve güvenli kargo garantisi!*');
-      lines.push('----------------------------------------');
-      lines.push(getMandatoryTurkishFooter());
-
-      return lines.join('\n');
-    } else {
-      // 🌿 ئۇيغۇرچە ئۇچۇر تېكىستى
-      const ugData = (product.translations && product.translations.ug) || {};
-      const name = ugData.name || product.name || 'يېڭى مەھسۇلات';
-      const brand = ugData.brand || product.brand || 'تەكلىماكان تەبىئىي تاللانمىسى';
-      const category = ugData.category || product.category || 'ئۇيغۇر تىبابىتى';
-      const unit = ugData.unit || product.unit || '1 دانە';
-      const desc = cleanDescription(ugData.description || product.description);
-      const url = getProductCanonicalUrl(product, 'ug');
-
-      let priceText = `₺${price}`;
-      if (oldPrice && Number(oldPrice) > Number(product.price)) {
-        priceText = `₺${price}  ~(ئەسلى باھاسى: ₺${Number(oldPrice).toLocaleString('en-US')})~`;
-      }
-
-      const lines = [
-        `📦 *مەھسۇلات:* ${name}`,
-        `🏷️ *ماركىسى:* ${brand}`,
-        `💰 *باھاسى:* ${priceText}`,
-        `⚖️ *ئۆلچىمى:* ${unit}`,
-        `📂 *تۈرى:* ${category}`,
-        ''
-      ];
-
-      if (desc) {
-        lines.push('✨ *ئالاھىدىلىكى ۋە ئۈنۈمى:*');
-        lines.push(desc);
-        lines.push('');
-      }
-
-      lines.push('🛒 *تەپسىلاتىنى كۆرۈش ۋە بىۋاسىتە زاكاز قىلىش:*');
-      lines.push(url);
-      lines.push('');
-      lines.push('🚚 *تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!*');
-      lines.push('----------------------------------------');
-      lines.push(getMandatoryUyghurFooter());
-
-      return lines.join('\n');
+    let priceText = `₺${price}`;
+    if (oldPrice && Number(oldPrice) > Number(product.price)) {
+      priceText = `₺${price}  ~(ئەسلى باھاسى: ₺${Number(oldPrice).toLocaleString('en-US')})~`;
     }
+
+    const lines = [
+      `📦 *مەھسۇلات:* ${name}`,
+      `🏷️ *ماركىسى:* ${brand}`,
+      `💰 *باھاسى:* ${priceText}`,
+      `⚖️ *ئۆلچىمى:* ${unit}`,
+      `📂 *تۈرى:* ${category}`,
+      ''
+    ];
+
+    if (desc) {
+      lines.push('✨ *ئالاھىدىلىكى ۋە ئۈنۈمى:*');
+      lines.push(desc);
+      lines.push('');
+    }
+
+    lines.push('🛒 *تەپسىلاتىنى كۆرۈش ۋە بىۋاسىتە زاكاز قىلىش:*');
+    lines.push(url);
+    lines.push('');
+    lines.push('🚚 *تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!*');
+    lines.push('----------------------------------------');
+    lines.push(getMandatoryUyghurFooter());
+
+    return lines.join('\n');
   }
 
   function getWhatsAppShareUrl(text) {
@@ -384,7 +303,7 @@
     }
 
     const text = formatProductBroadcastText(product, options);
-    recordBroadcast(product, options.lang || 'ug');
+    recordBroadcast(product, 'ug');
     const url = getWhatsAppShareUrl(text);
     window.open(url, '_blank', 'noopener,noreferrer');
   }
@@ -401,7 +320,7 @@
     const chatId = options.chatId || settings.whatsappGroupId || DEFAULT_WHATSAPP_GROUP_LINK;
     const webhookUrl = options.webhookUrl || settings.whatsappWebhookUrl || '';
 
-    const lang = options.lang || 'ug';
+    const lang = 'ug';
     const text = options.text || formatProductBroadcastText(product, options);
     const imageUrl = product.image ? (product.image.startsWith('http') ? product.image : `${SITE_UG_URL}/${product.image.replace(/^\/+/, '')}`) : '';
 
@@ -478,12 +397,12 @@
     const thumbEl = document.getElementById('whatsappBroadcastModalThumb');
     const sendApiBtn = document.getElementById('btnSendWhatsAppApi');
 
-    const lang = options.lang || 'ug';
+    const lang = 'ug';
     const formattedText = formatProductBroadcastText(product, options);
 
     if (textarea) textarea.value = formattedText;
     if (titleEl) {
-      const langBadge = lang === 'tr' ? '🇹🇷 Türkçe (teklimakan.online)' : '🌿 ئۇيغۇرچە (teklimakan.com)';
+      const langBadge = '🌿 ئۇيغۇرچە (teklimakan.com)';
       titleEl.innerHTML = `<i class="fab fa-whatsapp" style="color:#25D366;"></i> WhatsApp توپىغا يوللاش [${langBadge}]`;
     }
     if (thumbEl) {
@@ -525,7 +444,7 @@
       return;
     }
 
-    // 1. كېيىنكى قېتىملىق تىلنى ئېنىقلاش (بىر كۈن ئۇيغۇرچە، ئەتىسى تۈركچە)
+    // 1. ئۇيغۇرچە ئېلان تىلىنى بېكىتىش.
     const targetLang = getNextBroadcastLanguage();
 
     // 2. 30 كۈن ئىچىدە ئېلان قىلىنمىغان تاۋارلارنى تاللاش
@@ -550,7 +469,7 @@
       sendBackgroundGroupNotify(prod, { lang: targetLang, isDaily: true }).then(apiRes => {
         if (apiRes && apiRes.success) {
           if (typeof window.showAdminToast === 'function') {
-            const langName = targetLang === 'tr' ? 'Türkçe' : 'ئۇيغۇرچە';
+            const langName = 'ئۇيغۇرچە';
             window.showAdminToast(`⏰ كۈندىلىك كەچ سائەت 8:30 [${langName}] ئېلانى WhatsApp توپىغا ئاپتوماتىك يوللاندى! 🌟`, 'success');
           }
         } else {
@@ -562,7 +481,7 @@
     } else {
       openBroadcastModal(prod, { lang: targetLang, isDaily: true });
       if (typeof window.showAdminToast === 'function') {
-        const langName = targetLang === 'tr' ? 'Türkçe (teklimakan.online)' : 'ئۇيغۇرچە (teklimakan.com)';
+        const langName = 'ئۇيغۇرچە (teklimakan.com)';
         window.showAdminToast(`⏰ كۈندىلىك كەچ سائەت 8:30 [${langName}] ئېلان ۋاقتى كەلدى!`, 'info');
       }
     }
@@ -628,12 +547,10 @@
   // ئاشكارا قىلىش (Export to window)
   window.TeklimakanWhatsApp = {
     SITE_UG_URL,
-    SITE_TR_URL,
     DEFAULT_WHATSAPP_GROUP_LINK,
     transliterateToSlug,
     getProductCanonicalUrl,
     getMandatoryUyghurFooter,
-    getMandatoryTurkishFooter,
     getBroadcastHistory,
     recordBroadcast,
     isProductBroadcastedRecently,

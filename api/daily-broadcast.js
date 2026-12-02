@@ -2,16 +2,16 @@
 // 🚀 تەكلىماكان سۇپىسى — كۈندىلىك كەچ سائەت 19:30 (16:30 UTC) ئاپتوماتىك پۇش ۋە WhatsApp ئېلان مۇلازىمىتى
 // Teklimakan Daily WhatsApp Broadcast Serverless Cron Handler
 // ================================================================
-// 1. ھەرئىككىلا ئەھۋالدا (ئۇيغۇرچە / تۈركچە) رەسىم چوقۇم بولۇش كېرەك!
+// 1. رەسىم چوقۇم بولۇش كېرەك!
 // 2. 30 كۈن ئىچىدە تەكرارلانماسلىق كاپالىتى.
 // 3. مەھسۇلات تۈگەپ كەتسە سۈكۈت قىلماي ساھىبخانغا ئەسكەرتىش بېرىش.
-// 4. بىر كۈن ئۇيغۇرچە (teklimakan.com)، ئەتىسى تۈركچە (teklimakan.online).
+// 4. پەقەت teklimakan.com ئۈچۈن ئۇيغۇرچە ئېلان چىقىرىش.
 // 5. مەجبۇرىي ئورگان ئاخىرقى خەتلىرى.
 
 const SUPABASE_URL = 'https://hvvxnnnpukgpmwexcniq.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp';
 const DEFAULT_GROUP_LINK = process.env.WHATSAPP_GROUP_LINK || 'https://chat.whatsapp.com/HSer7ggKO9iCvjUShuCmmW';
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8880936621:AAG7d5C4CPVyA8XiP0cPYUFYPfJmkF6DWZM';
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_TARGET_CHAT_ID || '7077223578';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const { runDailyAutomatedPush } = require('../lib/push-service');
@@ -64,12 +64,10 @@ function hasValidProductImage(prod) {
 }
 
 // 🏷️ تاشقى لەۋھەلىك سۈرەت ئۇلانمىسىنى ئايرىش (WhatsApp & Telegram ئۈچۈن مەخسۇس ئالتۇن لەۋھە)
-function resolveShareImageUrl(prodId, lang, fallbackImg) {
+function resolveShareImageUrl(prodId, fallbackImg) {
   if (prodId && /^PRD-\d+$/i.test(prodId)) {
     const cleanId = prodId.toUpperCase();
-    const suffix = lang === 'ug' ? '-share-ug.jpg' : '-share.jpg';
-    const domain = lang === 'ug' ? 'https://teklimakan.com' : 'https://www.teklimakan.online';
-    return `${domain}/images/products/${cleanId}${suffix}`;
+    return `https://teklimakan.com/images/products/${cleanId}-share-ug.jpg`;
   }
   if (!fallbackImg || typeof fallbackImg !== 'string' || fallbackImg.startsWith('data:')) {
     return `https://teklimakan.com/images/products/${prodId || 'default'}.jpg`;
@@ -137,8 +135,7 @@ module.exports = async function handler(req, res) {
     }
 
     // 2. كېيىنكى قېتىملىق تىلنى ئېنىقلاش (teklimakan.com ئۇيغۇرچە بېكىتى ئۈچۈن 100% ئۇيغۇرچە بولۇش كاپالىتى)
-    const requestedLang = (req.query && req.query.lang) || (req.body && req.body.lang);
-    let targetLang = requestedLang === 'tr' ? 'tr' : 'ug';
+    const targetLang = 'ug';
 
     // 3. 30 كۈنلۈك تەكرارلىقنى سۈزۈش (30-Day Anti-Duplicate Engine)
     const now = Date.now();
@@ -183,100 +180,53 @@ module.exports = async function handler(req, res) {
     const oldPrice = prod.old_price || prod.oldPrice;
 
     // تولۇق سۈرەت ئۇلانمىسى (ۋاتساپ ۋە تېلېگرام ئۇچۇرى ئۈچۈن مەخسۇس ئالتۇن لەۋھەلىك share سۈرىتى تاللىنىدۇ)
-    const fullImageUrl = resolveShareImageUrl(prod.id, targetLang, prod.image);
+    const fullImageUrl = resolveShareImageUrl(prod.id, prod.image);
 
     let broadcastText = '';
     let prodUrl = '';
 
-    if (targetLang === 'tr') {
-      // 🇹🇷 TÜRKÇE MESAJ & TEKLİMAKAN.ONLİNE LİNKİ
-      const trData = (prod.translations && prod.translations.tr) || {};
-      const name = trData.name || 'Doğal Ürün';
-      let brand = trData.brand || prod.brand || 'Teklimakan Doğal';
-      if (/[\u0600-\u06FF]/.test(brand)) {
-        brand = 'Teklimakan Doğal';
-      }
-      const category = trData.category || 'Doğal Şifa Ürünleri';
-      const unit = trData.unit || '1 Adet';
-      const desc = cleanDescription(trData.description);
-      const slug = transliterateToSlug(name);
-      prodUrl = `https://www.teklimakan.online/p/${slug}-${String(prod.id).toLowerCase()}`;
+    // 🌿 ئۇيغۇرچە مەسەج & TEKLİMAKAN.COM LİNKİ
+    const ugData = (prod.translations && prod.translations.ug) || {};
+    const name = ugData.name || prod.name || 'مەھسۇلات';
+    const brand = ugData.brand || prod.brand || 'تەكلىماكان تەبىئىي تاللانمىسى';
+    const category = ugData.category || prod.category || 'ئۇيغۇر تىبابىتى';
+    const unit = ugData.unit || prod.unit || '1 دانە';
+    const desc = cleanDescription(ugData.description || prod.description);
+    const slug = transliterateToSlug(name);
+    prodUrl = `https://teklimakan.com/p/${slug}-${String(prod.id).toLowerCase()}`;
 
-      let priceText = `₺${price}`;
-      if (oldPrice && Number(oldPrice) > Number(prod.price)) {
-        priceText = `₺${price}  ~(Eski Fiyat: ₺${Number(oldPrice).toLocaleString('en-US')})~`;
-      }
-
-      broadcastText = [
-        `📦 *Ürün:* ${name}`,
-        `🏷️ *Marka:* ${brand}`,
-        `💰 *Fiyat:* ${priceText}`,
-        `⚖️ *Birim:* ${unit}`,
-        `📂 *Kategori:* ${category}`,
-        '',
-        '✨ *Özellikleri ve Faydaları:*',
-        desc || 'Geleneksel ve %100 doğal şifa kaynağı.',
-        '',
-        '🛒 *Detaylar ve Doğrudan Sipariş:*',
-        prodUrl,
-        '',
-        '🚚 *Türkiye geneli hızlı ve güvenli kargo garantisi!*',
-        '----------------------------------------',
-        'Kampanyalar için takipte kalın ',
-        '',
-        'instagram.com/teklimakan.online',
-        '',
-        'Destek ve satış hattımız ',
-        '05551609999',
-        '',
-        'www.teklimakan.online',
-        '',
-        '#teklimakan_online'
-      ].join('\n');
-    } else {
-      // 🌿 ئۇيغۇرچە مەسەج & TEKLİMAKAN.COM LİNKİ
-      const ugData = (prod.translations && prod.translations.ug) || {};
-      const name = ugData.name || prod.name || 'مەھسۇلات';
-      const brand = ugData.brand || prod.brand || 'تەكلىماكان تەبىئىي تاللانمىسى';
-      const category = ugData.category || prod.category || 'ئۇيغۇر تىبابىتى';
-      const unit = ugData.unit || prod.unit || '1 دانە';
-      const desc = cleanDescription(ugData.description || prod.description);
-      const slug = transliterateToSlug(name);
-      prodUrl = `https://teklimakan.com/p/${slug}-${String(prod.id).toLowerCase()}`;
-
-      let priceText = `₺${price}`;
-      if (oldPrice && Number(oldPrice) > Number(prod.price)) {
-        priceText = `₺${price}  ~(ئەسلى باھاسى: ₺${Number(oldPrice).toLocaleString('en-US')})~`;
-      }
-
-      broadcastText = [
-        `📦 *مەھسۇلات:* ${name}`,
-        `🏷️ *ماركىسى:* ${brand}`,
-        `💰 *باھاسى:* ${priceText}`,
-        `⚖️ *ئۆلچىمى:* ${unit}`,
-        `📂 *تۈرى:* ${category}`,
-        '',
-        '✨ *ئالاھىدىلىكى ۋە ئۈنۈمى:*',
-        desc || 'تەبىئىي، پاكىز ۋە ئەلا سۈپەتلىك تاللانما.',
-        '',
-        '🛒 *تەپسىلاتىنى كۆرۈش ۋە بىۋاسىتە زاكاز قىلىش:*',
-        prodUrl,
-        '',
-        '🚚 *تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!*',
-        '----------------------------------------',
-        'مۇكاپاتلىق پائالىيەتلەر سەھىپىمىزدە ',
-        'instagram.com/teklimakancom',
-        '',
-        'تور بېكەت ئادرېسىمىز ',
-        'www.teklimakan.com',
-        '',
-        'ئالاقىلىشىش ۋاتساپ ۋە تېلېفون ',
-        '05551609999',
-        '05550716031',
-        '',
-        '#تەكلىماكان_سودا_تورى'
-      ].join('\n');
+    let priceText = `₺${price}`;
+    if (oldPrice && Number(oldPrice) > Number(prod.price)) {
+      priceText = `₺${price}  ~(ئەسلى باھاسى: ₺${Number(oldPrice).toLocaleString('en-US')})~`;
     }
+
+    broadcastText = [
+      `📦 *مەھسۇلات:* ${name}`,
+      `🏷️ *ماركىسى:* ${brand}`,
+      `💰 *باھاسى:* ${priceText}`,
+      `⚖️ *ئۆلچىمى:* ${unit}`,
+      `📂 *تۈرى:* ${category}`,
+      '',
+      '✨ *ئالاھىدىلىكى ۋە ئۈنۈمى:*',
+      desc || 'تەبىئىي، پاكىز ۋە ئەلا سۈپەتلىك تاللانما.',
+      '',
+      '🛒 *تەپسىلاتىنى كۆرۈش ۋە بىۋاسىتە زاكاز قىلىش:*',
+      prodUrl,
+      '',
+      '🚚 *تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!*',
+      '----------------------------------------',
+      'مۇكاپاتلىق پائالىيەتلەر سەھىپىمىزدە ',
+      'instagram.com/teklimakancom',
+      '',
+      'تور بېكەت ئادرېسىمىز ',
+      'www.teklimakan.com',
+      '',
+      'ئالاقىلىشىش ۋاتساپ ۋە تېلېفون ',
+      '05551609999',
+      '05550716031',
+      '',
+      '#تەكلىماكان_سودا_تورى'
+    ].join('\n');
 
     // 6. ئېلان خاتىرىسىنى ساقلاش
     try {

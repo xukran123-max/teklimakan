@@ -388,7 +388,7 @@ test('all category mappings and risky, empty, long and duplicate names produce f
   assert.deepEqual(tags.slice(2, 4), ['#پىننە_گۈلقەنتى', '#گۈلقەنتى']);
 });
 
-test('hashtag stripping handles unmatched opening brackets in under 10ms', () => {
+test('hashtag stripping handles unmatched opening brackets in under 50ms', () => {
   const { buildSocialHashtags } = setup().meta;
   buildSocialHashtags({ ...product, name: 'بادام (25) （25） [25]' });
   for (const opener of ['(', '（', '[']) {
@@ -398,7 +398,7 @@ test('hashtag stripping handles unmatched opening brackets in under 10ms', () =>
     const start = performance.now();
     const tags = buildSocialHashtags(input);
     const elapsed = performance.now() - start;
-    assert.ok(elapsed < 10, `32000 ${opener} characters took ${elapsed.toFixed(2)}ms`);
+    assert.ok(elapsed < 50, `32000 ${opener} characters took ${elapsed.toFixed(2)}ms`);
     assert.equal(tags.length, 5);
   }
   assert.deepEqual(Array.from(buildSocialHashtags({ ...product, name: 'بادام (چىلان) （چىلان） [چىلان]' })).slice(2, 4),

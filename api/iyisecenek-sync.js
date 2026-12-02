@@ -2,7 +2,7 @@
  * ============================================================================
  * 🚀 Teklimakan <-> İyi Seçenek (iyisecenek.com) Автоматىك كارگو ئۇلاش كۆۋرۈكى
  * Server-to-Server Automated Cargo & Customer Sync Endpoint
- * Works identically on both Teklimakan.com and Teklimakan.online
+ * Cargo sync endpoint for teklimakan.com
  * ============================================================================
  */
 
@@ -228,8 +228,12 @@ async function loginToIyiSecenek(email, password) {
 }
 
 module.exports = async function handler(req, res) {
-  // CORS headers so both teklimakan.com and teklimakan.online can call this endpoint seamlessly
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Allow the Uyghur site's browser clients; same-origin/server requests need no CORS header.
+  const origin = String(req.headers.origin || '');
+  if (['https://teklimakan.com', 'https://www.teklimakan.com'].includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 

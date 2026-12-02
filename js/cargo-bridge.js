@@ -204,7 +204,7 @@
       `Kargo Ücreti: GÖNDEREN ÖDEMELİ (Gönderici Tarafından Peşin Ödenir)`,
       `Ödeme Tipi: ${details.isCOD ? 'Kapıda Nakit Tahsilat (Ürün Bedeli)' : 'Peşin / Önceden Ödendi'}`,
       `Tahsil Edilecek Tutar: ${details.isCOD ? details.codAmount + ' TL' : '0 TL (Müşteriden Ücret Alınmayacak)'}`,
-      `Sipariş No: #${details.orderId} (Teklimakan Online)`,
+      `Sipariş No: #${details.orderId} (تەكلىماكان سۇپىسى)`,
       `Paket İçeriği: ${details.itemsSummary}`
     ].join('\n');
   }
@@ -213,30 +213,17 @@
   function getCustomerWhatsAppText(details, trackingNo, lang = 'ug') {
     const code = trackingNo || details.trackingNo || '';
     const pttOfficialUrl = `https://gonderitakip.ptt.gov.tr/Track/Verify?q=${encodeURIComponent(code)}`;
-    const teklimakanTrackUrl = `https://teklimakan.online/track.html?code=${encodeURIComponent(code)}`;
-
-    if (lang === 'tr') {
-      return (
-        `Merhaba Sayın *${details.name}*,\n\n` +
-        `Teklimakan Online üzerinden verdiğiniz *#${details.orderId}* numaralı siparişiniz *PTT Kargo*ya teslim edilmiştir! 📦🚚\n\n` +
-        `📦 *Kargo Firması:* PTT Kargo\n` +
-        `🔢 *Takip Kodu:* \`${code}\`\n\n` +
-        `🌐 *Doğrudan PTT Kargo Takibi:*\n${pttOfficialUrl}\n\n` +
-        `📍 *Sipariş Durumu (Teklimakan):*\n${teklimakanTrackUrl}\n\n` +
-        `Bizi tercih ettiğiniz için teşekkür ederiz, sağlıklı günlerde kullanmanız dileğiyle!\n` +
-        `🌿 *Teklimakan Online* - www.teklimakan.online`
-      );
-    }
+    const teklimakanTrackUrl = `https://teklimakan.com/track.html?code=${encodeURIComponent(code)}`;
 
     return (
       `ئەسسالامۇئەلەيكۇم ھۆرمەتلىك *${details.name}*،\n\n` +
-      `سىزنىڭ تەكلىماكان سۇپىسىدىن بەرگەن *#${details.orderId}* نومۇرلۇق زاكازىڭىز *PTT Kargo* غا تاپشۇرۇلدى! 📦🚚\n\n` +
-      `📦 *پوچتا شىركىتى:* PTT Kargo (پوستخانا)\n` +
+      `سىزنىڭ تەكلىماكان سۇپىسىدىن بەرگەن *#${details.orderId}* نومۇرلۇق زاكازىڭىز *PTT پوچتىسىغا* تاپشۇرۇلدى! 📦🚚\n\n` +
+      `📦 *پوچتا شىركىتى:* PTT پوچتىسى\n` +
       `🔢 *ئىز قوغلاش نومۇرى:* \`${code}\`\n\n` +
       `🌐 *PTT دىن بىۋاسىتە ئىز قوغلاش:*\n${pttOfficialUrl}\n\n` +
       `📍 *تەكلىماكاندىن كۆرۈش:*\n${teklimakanTrackUrl}\n\n` +
-      `تەكلىماكاننى تاللىغىنىڭىزغا كۆپ رەھمەت، شىپالىق ۋە بەرىكەت تىلەيمىز!\n` +
-      `🌿 *تەكلىماكان سۇپىسى* - www.teklimakan.online`
+      `تەكلىماكاننى تاللىغانلىقىڭىزغا كۆپ رەھمەت، شىپالىق ۋە بەرىكەت تىلەيمىز!\n` +
+      `🌿 *تەكلىماكان سۇپىسى* - www.teklimakan.com`
     );
   }
 
@@ -276,8 +263,8 @@
         <!-- 1. Header (Logo & Carrier) -->
         <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 6px;">
           <div>
-            <div style="font-size: 1.15rem; font-weight: 900; letter-spacing: 0.5px;">TEKLİMAKAN ONLINE</div>
-            <div style="font-size: 0.72rem; color: #333;">www.teklimakan.online · Tel: 0555 160 9999</div>
+            <div dir="rtl" style="font-size: 1.15rem; font-weight: 900;">تەكلىماكان سۇپىسى</div>
+            <div style="font-size: 0.72rem; color: #333;">www.teklimakan.com · Tel: 0555 160 9999</div>
           </div>
           <div style="text-align: right;">
             <span style="display: inline-block; background: #000; color: #fff; font-weight: 900; font-size: 0.85rem; padding: 3px 8px; border-radius: 4px;">PTT KARGO</span>

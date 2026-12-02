@@ -1,5 +1,4 @@
 const attempts = new Map();
-const { relayNotification } = require('../lib/notification-relay');
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 20;
 
@@ -41,13 +40,7 @@ module.exports = async function handler(req, res) {
   const instanceId = process.env.WHATSAPP_INSTANCE_ID || '';
   const apiToken = process.env.WHATSAPP_API_TOKEN || '';
   if (!instanceId || !apiToken) {
-    try {
-      const { response, data } = await relayNotification('/api/whatsapp-notify', req.body || {});
-      return res.status(response.ok ? 200 : response.status).json({ ...data, relayed: true });
-    } catch (error) {
-      console.error('WhatsApp notification relay failed:', error.message);
-      return res.status(502).json({ error: 'Notification relay failed' });
-    }
+    return res.status(503).json({ error: 'WhatsApp notification is not configured' });
   }
 
   const chatId = normalizeChatId(req.body?.phone);

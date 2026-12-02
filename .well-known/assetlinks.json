@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "taklimakan.app",
+      "sha256_cert_fingerprints": [
+        "18:E6:3C:00:6D:67:D5:CE:69:41:C5:9D:E7:AC:23:20:E4:4C:6B:4F:BC:B5:8A:5B:11:41:9F:58:CC:E4:2E:E2"
+      ]
+    }
+  }
+]

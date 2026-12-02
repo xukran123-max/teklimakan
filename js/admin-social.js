@@ -563,7 +563,7 @@
 
     if (!prodId) {
       if (previewTitle) previewTitle.textContent = 'بۈگۈنكى تاللانغان تاۋار ئاپتوماتىك قاچىلىنىدۇ';
-      if (previewCaption) previewCaption.textContent = 'سۈرەت، باھا ۋە تونۇشتۇرۇش تېكىستى (ئۇلانمىسىز) Meta گە دەل ۋاقتىدا چىقىرىلىدۇ.';
+      if (previewCaption) previewCaption.textContent = 'سۈرەت ۋە تونۇشتۇرۇش تېكىستى (ئۇلانمىسىز، باھاسىز) Meta گە دەل ۋاقتىدا چىقىرىلىدۇ.';
       return;
     }
 
@@ -572,7 +572,7 @@
 
     if (previewTitle) previewTitle.textContent = `✨ ${softenSocialMedicalClaims(sanitizeSocialText(prod.translations?.ug?.name || prod.name) || 'تەبىئىي مەھسۇلات')}`;
     if (previewCaption) {
-      previewCaption.textContent = `💰 باھاسى: ₺${Number(prod.price).toLocaleString('en-US')}\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n\n@teklimakancom\n\n${buildSocialHashtags(prod).join('\n')}`;
+      previewCaption.textContent = `🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.\n\n@teklimakancom\n\n${buildSocialHashtags(prod).join('\n')}`;
     }
     if (previewImg) {
       const normalImage = prod.image || `/api/product-image?id=${encodeURIComponent(prod.id)}`;

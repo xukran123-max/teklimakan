@@ -248,7 +248,7 @@ test('social_only GET runs social dry-run without status payload, FCM or WhatsAp
   assert.equal(res.data.success, true);
   assert.equal(res.data.dryRun, true);
   assert.equal(res.data.product.id, product.id);
-  assert.match(res.data.caption, /₺1,200/);
+  assertWebsiteCaption(res.data.caption);
   assert.equal(res.data.settings, undefined);
   assert.equal(res.data.connectionTest, undefined);
   assert.equal(res.data.shareUrl, undefined);
@@ -299,11 +299,20 @@ test('Istanbul weekday handles UTC midnight boundaries and every weekday', () =>
   }
 });
 
-test('caption retains formatted original price for a 1200 to 850 discount', () => {
+test('caption omits current and original prices and points to the official website in Bio', () => {
   const { meta } = setup();
-  assert.match(meta.generateSocialCaption(product), /₺850 \(ئەسلى باھاسى: ₺1,200\)/);
-  assert.doesNotMatch(meta.generateSocialCaption({ ...product, old_price: 800 }), /ئەسلى باھاسى/);
+  for (const old_price of [1200, 800]) {
+    const caption = meta.generateSocialCaption({ ...product, old_price });
+    assertWebsiteCaption(caption);
+    assertSocialHashtags(caption);
+  }
 });
+
+function assertWebsiteCaption(caption) {
+  assert.ok(caption.includes('🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.'));
+  assert.doesNotMatch(caption, /₺|💰|850|1,?200|800|DM|ئۇچۇر \(DM\)/iu);
+  assertContactFree(caption);
+}
 
 function assertContactFree(caption) {
   assert.doesNotMatch(caption, /https?:\/\/|www\.|whats\s*app/i);
@@ -479,12 +488,11 @@ test('default social caption has the requested Uyghur copy without links or cont
   assert.equal(caption, [
     '✨ بۈگۈنكى ئېسىل تاللانما: سىناق تاۋار',
     '🏷️ ماركىسى: تەكلىماكان سۇپىسى',
-    '💰 باھاسى: ₺850 (ئەسلى باھاسى: ₺1,200)',
     '',
     '🌿 ئالاھىدىلىكى:',
     'ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات، كۈندىلىك تۇرمۇش ۋە ئاسراش ئۈچۈن ئېسىل تاللانما.',
     '',
-    '🛒 زاكاز قىلىش ئۈچۈن بىيو (Bio) دىكى ئۇلانمىدىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.',
+    '🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.',
     '',
     '🚚 تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!',
     '',
@@ -496,7 +504,8 @@ test('default social caption has the requested Uyghur copy without links or cont
     '#تاۋار',
     '#مىللىي_مەھسۇلات'
   ].join('\n'));
-  assertContactFree(caption);
+  assertWebsiteCaption(caption);
+  assertSocialHashtags(caption);
 });
 
 test('every dynamic caption field strips embedded links, domains and phone contacts', () => {
@@ -647,7 +656,7 @@ test('sanitizer scans long words and malformed tokens in linear time', () => {
   }
 });
 
-test('admin preview default and selected title and caption contain no contacts', () => {
+test('admin preview and static placeholder omit prices, DM and contacts', () => {
   const source = fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8');
   const helper = source.slice(source.indexOf('  function sanitizeSocialText('), source.indexOf('  // 11.'));
   // The browser cannot import the server module; keep both implementations identical.
@@ -662,14 +671,20 @@ test('admin preview default and selected title and caption contain no contacts',
     document: { getElementById: id => id === 'socialProductSelect' ? select : id === 'socialPreviewCaption' ? caption : id === 'socialPreviewTitle' ? title : null }
   };
   vm.runInNewContext(`${helper}; updateSocialPreview();`, sandbox);
-  assert.equal(caption.textContent, 'سۈرەت، باھا ۋە تونۇشتۇرۇش تېكىستى (ئۇلانمىسىز) Meta گە دەل ۋاقتىدا چىقىرىلىدۇ.');
-  assertContactFree(caption.textContent);
+  assert.equal(caption.textContent, 'سۈرەت ۋە تونۇشتۇرۇش تېكىستى (ئۇلانمىسىز، باھاسىز) Meta گە دەل ۋاقتىدا چىقىرىلىدۇ.');
+  const html = fs.readFileSync(path.join(root, 'seidiye.html'), 'utf8');
+  const placeholder = html.match(/<span id="socialPreviewCaption">([^<]*)<\/span>/)[1];
+  assert.equal(placeholder, caption.textContent);
+  for (const text of [placeholder, caption.textContent]) {
+    assert.doesNotMatch(text, /₺|💰|\p{N}|DM|ئۇچۇر \(DM\)/iu);
+    assertContactFree(text);
+  }
   assert.equal(title.textContent, 'بۈگۈنكى تاللانغان تاۋار ئاپتوماتىك قاچىلىنىدۇ');
   select.value = product.id;
   vm.runInNewContext('updateSocialPreview();', sandbox);
-  assert.equal(caption.textContent, '💰 باھاسى: ₺850\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n\n@teklimakancom\n\n#تەكلىماكان_سودا_تورى\n#تەكلىماكان_سودا_بازىرى\n#سىناق_تاۋار\n#تاۋار\n#مىللىي_مەھسۇلات');
+  assert.equal(caption.textContent, '🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.\n\n@teklimakancom\n\n#تەكلىماكان_سودا_تورى\n#تەكلىماكان_سودا_بازىرى\n#سىناق_تاۋار\n#تاۋار\n#مىللىي_مەھسۇلات');
   assertSocialHashtags(caption.textContent);
-  assertContactFree(caption.textContent);
+  assertWebsiteCaption(caption.textContent);
   assert.equal(title.textContent, `✨ ${product.name}`);
   for (const contact of ['https://teklimakan.com/p/123', 'teklimakan.com/p/123',
     'مثال.إختبار', '0555/160/9999', '+90/555/160/9999', 'WhatsApp: 0555 160 9999',
@@ -802,7 +817,7 @@ test('publish_now dryRun previews while paused without Meta calls or Supabase wr
   assert.equal(res.statusCode, 200);
   assert.equal(res.data.success, true);
   assert.equal(res.data.dryRun, true);
-  assert.match(res.data.caption, /₺1,200/);
+  assertWebsiteCaption(res.data.caption);
   assert.ok(ctx.calls.every(call => !call.method));
   assert.equal(ctx.writes.length, 0);
 });

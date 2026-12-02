@@ -312,21 +312,189 @@ function assertContactFree(caption) {
   assert.doesNotMatch(caption, /<[^>]*>/);
 }
 
+const riskyHashtags = /دورا|دورىلار|دورىلىق|شىپا|شىپالىق|داۋالاش|داۋالايدۇ|تېبابەت|تېبابىتى|تىبابەت|تىبابىتى|كېسەللىك|كېسەل|ئاغرىق|ھەيىز|سۈيدۈك|جاراھەت/u;
+
+function assertSocialHashtags(caption) {
+  const lines = caption.split('\n');
+  const mention = lines.indexOf('@teklimakancom');
+  assert.ok(mention >= 0);
+  assert.equal(lines[mention - 1], '');
+  assert.equal(lines[mention + 1], '');
+  const tags = lines.filter(line => line.startsWith('#'));
+  assert.equal(tags.length, 5);
+  assert.equal(new Set(tags).size, 5);
+  assert.deepEqual(lines.slice(mention + 2), tags);
+  assert.equal(tags[0], '#تەكلىماكان_سودا_تورى');
+  assert.equal(tags[1], '#تەكلىماكان_سودا_بازىرى');
+  for (const tag of tags) {
+    assert.match(tag, /^#[؀-ۿ]+(?:_[؀-ۿ]+)*$/u);
+    assert.doesNotMatch(tag, /[^#_\p{L}]|\p{Script=Latin}|\p{N}/u);
+    assert.doesNotMatch(tag, riskyHashtags);
+    assert.ok(tag.length <= 35, tag);
+  }
+  assertContactFree(caption);
+  return tags;
+}
+
+test('hashtags derive two product searches, prefer translations and retain category on line five', () => {
+  const { meta } = setup();
+  for (const [name, category, searches, categoryTag] of [
+    ['تەبىئىي ئەنجۈر ئۇرۇقى مېيى (25ml)', 'ماي', ['#ئەنجۈر_ئۇرۇقى_مېيى', '#ئەنجۈر_مېيى'], '#تەبىئىي_مايلار'],
+    ['پىننە گۈلقەنتى', 'گۈلقەنت', ['#پىننە_گۈلقەنتى', '#گۈلقەنتى'], '#تەبىئىي_گۈلقەنت'],
+    ['تۇرپان تەبىئىي يېشىل ئۈزۈمى (500g)', 'مېۋە', ['#تۇرپان_يېشىل_ئۈزۈمى', '#تۇرپان_ئۈزۈمى'], '#قۇرۇق_يەل_يېمىش']
+  ]) {
+    for (const translated of [false, true]) {
+      const input = translated
+        ? { ...product, name: 'ignored', category: 'ignored', translations: { ug: { name, category } } }
+        : { ...product, name, category };
+      const tags = assertSocialHashtags(meta.generateSocialCaption(input));
+      assert.deepEqual(tags.slice(2, 4), searches);
+      assert.equal(tags[4], categoryTag);
+      assert.deepEqual(Array.from(meta.buildSocialHashtags(input)), tags);
+    }
+  }
+});
+
+test('all category mappings and risky, empty, long and duplicate names produce five safe unique tags', () => {
+  const { meta } = setup();
+  const categories = [
+    ['قۇرۇق يەل-يېمىش', '#قۇرۇق_يەل_يېمىش'], ['بادام', '#قۇرۇق_يەل_يېمىش'],
+    ['چاي', '#تەبىئىي_ئۆسۈملۈك'], ['ئۆسۈملۈك', '#تەبىئىي_ئۆسۈملۈك'],
+    ['گۈزەللىك پەرۋىش چاچ تېرە', '#تەبىئىي_پەرۋىش'], ['قامۇس كىتاب', '#مەدەنىيەت_مىراسى'],
+    ['تېبابەت تىبابەت مەجۈن سوقماق', '#ئەنئەنىۋى_مەھسۇلات'],
+    ['Geleneksel Şifa Ürünleri', '#ئەنئەنىۋى_مەھسۇلات'], ['Doğal Bitkisel Yağlar', '#تەبىئىي_مايلار'],
+    ['ياغ', '#تەبىئىي_مايلار'], ['', '#مىللىي_مەھسۇلات']
+  ];
+  const names = ['', 'ماي', 'تەبىئىي مايلار', 'تەكلىماكان سودا تورى', 'ئۇيغۇر مەھسۇلاتى',
+    'دورا شىپا تېبابەت شىپالىق دورىلار دورىلىق داۋالاش داۋالايدۇ تىبابەت كېسەللىك كېسەل ئاغرىق ھەيىز سۈيدۈك جاراھەت',
+    'Geleneksel Şifa Ürünleri Doğal Bitkisel Yağlar 123', 'ئا'.repeat(50),
+    'تەبىئىي ساپ ئەسلى ئەنئەنىۋى خۇشپۇراق پىننە گۈلقەنتى (30 دانە) (5L) 500g ٢٥ml !،؛'];
+  for (const [category, expected] of categories) {
+    for (const name of names) {
+      const tags = assertSocialHashtags(meta.generateSocialCaption({ ...product, name, category }));
+      assert.equal(tags[4], expected);
+    }
+  }
+  const tags = Array.from(meta.buildSocialHashtags({ name: names.at(-1) }));
+  assert.deepEqual(tags.slice(2, 4), ['#پىننە_گۈلقەنتى', '#گۈلقەنتى']);
+});
+
+test('hashtag stripping handles unmatched opening brackets in under 10ms', () => {
+  const { buildSocialHashtags } = setup().meta;
+  buildSocialHashtags({ ...product, name: 'بادام (25) （25） [25]' });
+  for (const opener of ['(', '（', '[']) {
+    const input = { ...product, name: opener.repeat(32000) };
+    // Warm each character representation before measuring steady-state matching.
+    buildSocialHashtags(input);
+    const start = performance.now();
+    const tags = buildSocialHashtags(input);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 10, `32000 ${opener} characters took ${elapsed.toFixed(2)}ms`);
+    assert.equal(tags.length, 5);
+  }
+  assert.deepEqual(Array.from(buildSocialHashtags({ ...product, name: 'بادام (چىلان) （چىلان） [چىلان]' })).slice(2, 4),
+    ['#بادام', '#تەبىئىي_بادام']);
+});
+
+test('single-word hashtags remain product-specific and combine both category fields', () => {
+  const { buildSocialHashtags } = setup().meta;
+  for (const name of ['بادام', 'چىلان', 'قەلەمپۇر', 'مادداتۇلھايات']) {
+    for (const category of ['', 'مەھسۇلات']) {
+      const input = { ...product, category: 'قۇرۇق يەل-يېمىش', translations: { ug: { name, category } } };
+      const tags = Array.from(buildSocialHashtags(input));
+      assert.deepEqual(tags.slice(2, 4), ['#' + name, '#تەبىئىي_' + name]);
+      assert.equal(tags[4], '#قۇرۇق_يەل_يېمىش');
+    }
+  }
+  // The shorter prefix still fits when the preferred tag exceeds the length limit.
+  const name = 'ئا'.repeat(14);
+  assert.deepEqual(Array.from(buildSocialHashtags({ ...product, name })).slice(2, 4), ['#' + name, '#ئەلا_' + name]);
+});
+
+test('medical conditions cannot become hashtags', () => {
+  const { buildSocialHashtags } = setup().meta;
+  for (const condition of ['قەۋزىيەت', 'راك', 'يۆتەل']) {
+    for (const name of [condition, 'بادام ' + condition]) {
+      const tags = Array.from(buildSocialHashtags({ ...product, name }));
+      assert.equal(tags.length, 5);
+      assert.ok(tags.every(tag => !tag.includes(condition)));
+    }
+  }
+});
+
+test('social medical phrasing is softened naturally without a disclaimer footer', () => {
+  const { meta } = setup();
+  for (const [text, expected] of [
+    ...['تەبىئىي شىپالىق خام دورا', 'شىپالىق خام دورا', 'خام دورا'].map(text => [text, 'تەبىئىي ئۆسۈملۈك تەركىبلىرى']),
+    ...['دورىلىق', 'دورىلار', 'دورا'].map(text => [text, 'تەبىئىي ئۆسۈملۈك']),
+    ['تەبىئىي شىپا', 'تەبىئىي تاللانما'], ['شىپالىق', 'ئەنئەنىۋى تەبىئىي'],
+    ...['داۋالايدۇ', 'ساقايتىدۇ'].map(text => [text, 'ئاسراشقا ياردەم بېرىدۇ']),
+    ...['داۋالاش', 'ساقايتىش'].map(text => [text, 'ئاسراش']),
+    ['چاچ چۈشۈشنى توختىتىش', 'چاچنى ئاسراش ۋە قۇۋۋەتلەش'],
+    ['تېرە كۆيۈكى ۋە جاراھەتلەرنى ئەسلىگە كەلتۈرۈشكە', 'تېرىنى ئاسراش ۋە يۇمشىتىشقا'],
+    ...['جاراھەتلەرنى', 'جاراھەتنى'].map(text => [text, 'تېرىنى']),
+    ['جاراھەت', 'تېرە'],
+    ['جاراھەتنى ساقايتىدۇ.', 'تېرىنى ئاسراشقا ياردەم بېرىدۇ.'],
+    ['چاچ چۈشۈشنى توختىتىدۇ.', 'چاچنى ئاسراشقا ياردەم بېرىدۇ.'],
+    ['تۈگىتىپ', 'پەسەيتىشكە ياردەم بېرىپ'],
+    ...['كېسەللىكلىرىنى', 'كېسەللىكنى', 'كېسەللىك'].map(text => [text, 'بىئاراملىقنى'])
+  ]) assert.equal(meta.softenSocialMedicalClaims(text), expected);
+  const fallback = 'ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات، كۈندىلىك تۇرمۇش ۋە ئاسراش ئۈچۈن ئېسىل تاللانما.';
+  const safe = 'كۈندىلىك تۇرمۇش ئۈچۈن ئېسىل تاللانما.';
+  for (const clinical of ['ھەيىز', 'سۈيدۈك', 'قاننى سۇيۇلدۇرۇپ', 'قان تومۇرلاردىكى', 'ئۇيۇشۇپ قالغان',
+    'سوزۇلما قۇرۇق يۆتەل', 'قەۋزىيەت', 'ئاغرىقىنى پەسەيتىدۇ', 'كۆز قاراڭغۇلىشىش']) {
+    assert.equal(meta.softenSocialMedicalClaims(`${clinical}.`), fallback);
+    assert.equal(meta.softenSocialMedicalClaims(`${clinical}. ساپ.`), fallback);
+    assert.equal(meta.softenSocialMedicalClaims(`${clinical}. ${safe}`), safe);
+    assert.equal(meta.softenSocialMedicalClaims(`${safe} ${clinical}.`), safe);
+    const caption = meta.generateSocialCaption({ ...product, description: `${clinical}. خام دورا داۋالايدۇ ساقايتىدۇ.` });
+    assert.doesNotMatch(caption, /خام دورا|داۋالايدۇ|ساقايتىدۇ|ھەيىز|سۈيدۈك|قاننى سۇيۇلدۇرۇپ|بۇنى يېزىشنىڭ ھاجىتى يوق|دىئاگنوز|دوختۇر/u);
+    assertSocialHashtags(caption);
+  }
+  assert.equal(meta.softenSocialMedicalClaims(' ، خام دورا ،، : '), 'تەبىئىي ئۆسۈملۈك تەركىبلىرى');
+});
+
+test('social brands reject Latin and medical names after sanitizing contacts', () => {
+  const { meta } = setup();
+  for (const brand of ['', 'Teklimakan Online', 'تەكلىماكان شىپا', 'تېبابىتى', 'تېبابەت', 'تىبابىتى', 'تىبابەت', 'دورا', 'Şifa', 'https://example.com']) {
+    assert.equal(meta.normalizeSocialBrand(brand), 'تەكلىماكان سۇپىسى');
+    for (const translated of [false, true]) {
+      const input = translated ? { ...product, translations: { ug: { brand } } } : { ...product, brand };
+      assert.match(meta.generateSocialCaption(input), /🏷️ ماركىسى: تەكلىماكان سۇپىسى\n/u);
+    }
+  }
+  assert.equal(meta.normalizeSocialBrand('تەكلىماكان https://example.com +90 555 071 6031'), 'تەكلىماكان');
+});
+
+test('social product queries include the caption and hashtag fields', async () => {
+  const ctx = setup();
+  await ctx.meta.getNextSocialRotationalProduct();
+  assert.equal(new URL(ctx.calls[0].url).searchParams.get('select'), 'id,name,brand,category,description,price,old_price,stock,image,translations');
+  const source = fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8');
+  assert.ok(source.includes('select=id,name,brand,category,price,image,translations&'));
+});
+
 test('default social caption has the requested Uyghur copy without links or contacts', () => {
   const caption = setup().meta.generateSocialCaption(product);
   assert.equal(caption, [
     '✨ بۈگۈنكى ئېسىل تاللانما: سىناق تاۋار',
-    '🏷️ ماركىسى: تەكلىماكان شىپا',
+    '🏷️ ماركىسى: تەكلىماكان سۇپىسى',
     '💰 باھاسى: ₺850 (ئەسلى باھاسى: ₺1,200)',
     '',
     '🌿 ئالاھىدىلىكى:',
-    'ساپ، ئەسلى تەبىئىي مىللىي مەھسۇلات.',
+    'ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات، كۈندىلىك تۇرمۇش ۋە ئاسراش ئۈچۈن ئېسىل تاللانما.',
     '',
     '🛒 زاكاز قىلىش ئۈچۈن بىيو (Bio) دىكى ئۇلانمىدىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.',
     '',
     '🚚 تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!',
     '',
-    '#تەكلىماكان #ئۇيغۇر_تېبابىتى #مىللىي_مەھسۇلات #تەبىئىي_شىپا #teklimakan #uyghurfood #istanbul'
+    '@teklimakancom',
+    '',
+    '#تەكلىماكان_سودا_تورى',
+    '#تەكلىماكان_سودا_بازىرى',
+    '#سىناق_تاۋار',
+    '#تاۋار',
+    '#مىللىي_مەھسۇلات'
   ].join('\n'));
   assertContactFree(caption);
 });
@@ -348,7 +516,7 @@ test('every dynamic caption field strips embedded links, domains and phone conta
     'www.teklimakan.online/p/1', 't.me/teklimakan', 'wa.me/905551609999',
     'shop.tr', 'bit.ly/x', '0090 555 160 9999'
   ];
-  for (const field of ['name', 'brand', 'description']) {
+  for (const field of ['name', 'brand', 'description', 'category']) {
     for (const translated of [false, true]) {
       for (const contact of contacts) {
         const fields = { [field]: `<b>ساپ</b>  ${contact}\n  <em>مەھسۇلات</em>` };
@@ -357,7 +525,8 @@ test('every dynamic caption field strips embedded links, domains and phone conta
           : { ...product, ...fields };
         const caption = meta.generateSocialCaption(input);
         assertContactFree(caption);
-        assert.ok(caption.includes('ساپ مەھسۇلات'), `${field}: ${contact}`);
+        if (field !== 'category') assert.ok(caption.includes('ساپ مەھسۇلات'), `${field}: ${contact}`);
+        assertSocialHashtags(caption);
         assert.doesNotMatch(caption, /ئىشلىتىلمەيدىغان تېكىست/);
       }
     }
@@ -370,8 +539,8 @@ test('caption sanitizes before truncation and supplies fallbacks for emptied fie
   const empty = meta.generateSocialCaption({ ...product, name: unsafe, brand: unsafe, description: unsafe });
   assertContactFree(empty);
   assert.match(empty, /تاللانما: تەبىئىي مەھسۇلات/);
-  assert.match(empty, /ماركىسى: تەكلىماكان شىپا/);
-  assert.match(empty, /ساپ، ئەسلى تەبىئىي مىللىي مەھسۇلات\./);
+  assert.match(empty, /ماركىسى: تەكلىماكان سۇپىسى/);
+  assert.match(empty, /ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات/);
   const long = meta.generateSocialCaption({ ...product, description: `${unsafe} ${'ساپ '.repeat(100)} ${unsafe}` });
   assertContactFree(long);
   const description = long.split('🌿 ئالاھىدىلىكى:\n')[1].split('\n')[0];
@@ -498,7 +667,8 @@ test('admin preview default and selected title and caption contain no contacts',
   assert.equal(title.textContent, 'بۈگۈنكى تاللانغان تاۋار ئاپتوماتىك قاچىلىنىدۇ');
   select.value = product.id;
   vm.runInNewContext('updateSocialPreview();', sandbox);
-  assert.equal(caption.textContent, '💰 باھاسى: ₺850\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n#تەكلىماكان #ئۇيغۇر_تېبابىتى');
+  assert.equal(caption.textContent, '💰 باھاسى: ₺850\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n\n@teklimakancom\n\n#تەكلىماكان_سودا_تورى\n#تەكلىماكان_سودا_بازىرى\n#سىناق_تاۋار\n#تاۋار\n#مىللىي_مەھسۇلات');
+  assertSocialHashtags(caption.textContent);
   assertContactFree(caption.textContent);
   assert.equal(title.textContent, `✨ ${product.name}`);
   for (const contact of ['https://teklimakan.com/p/123', 'teklimakan.com/p/123',
@@ -518,6 +688,18 @@ test('admin preview default and selected title and caption contain no contacts',
     sandbox.allProducts = [{ ...product, name: text }];
     vm.runInNewContext('updateSocialPreview();', sandbox);
     assert.equal(title.textContent, `✨ ${text}`);
+  }
+  for (const category of ['دورا شىپا تېبابەت', 'Geleneksel Şifa Ürünleri', 'Doğal Bitkisel Yağlar']) {
+    const selected = { ...product, translations: { ug: {
+      name: 'تەبىئىي ئەنجۈر ئۇرۇقى مېيى (25ml) شىپا دورا https://example.com +90 555 071 6031',
+      category
+    } } };
+    sandbox.allProducts = [selected];
+    vm.runInNewContext('updateSocialPreview();', sandbox);
+    const tags = assertSocialHashtags(caption.textContent);
+    assert.deepEqual(tags, Array.from(setup().meta.buildSocialHashtags(selected)));
+    assert.deepEqual(tags.slice(2, 4), ['#ئەنجۈر_ئۇرۇقى_مېيى', '#ئەنجۈر_مېيى']);
+    assertContactFree(title.textContent);
   }
 });
 

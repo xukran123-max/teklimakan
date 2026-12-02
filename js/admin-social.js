@@ -71,7 +71,7 @@
     if (!sel) return;
 
     try {
-      const res = await fetch('https://hvvxnnnpukgpmwexcniq.supabase.co/rest/v1/products?select=id,name,price,image,translations&stock=gt.0&order=name.asc', {
+      const res = await fetch('https://hvvxnnnpukgpmwexcniq.supabase.co/rest/v1/products?select=id,name,brand,category,price,image,translations&stock=gt.0&order=name.asc', {
         headers: {
           'apikey': 'sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp',
           'Authorization': 'Bearer sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp'
@@ -487,6 +487,74 @@
       .trim();
   }
 
+  function normalizeSocialBrand(brand) {
+    const clean = sanitizeSocialText(brand);
+    return !clean || /\p{Script=Latin}|شىپا|تېبابىتى|تېبابەت|تىبابەت|تىبابىتى|دورا/u.test(clean)
+      ? 'تەكلىماكان سۇپىسى' : clean;
+  }
+
+  function softenSocialMedicalClaims(text) {
+    const fallback = 'ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات، كۈندىلىك تۇرمۇش ۋە ئاسراش ئۈچۈن ئېسىل تاللانما.';
+    const clinical = /ھەيىز|سۈيدۈك|قاننى سۇيۇلدۇرۇپ|قان تومۇرلاردىكى|ئۇيۇشۇپ قالغان|سوزۇلما قۇرۇق يۆتەل|قەۋزىيەت|ئاغرىقىنى پەسەيتىدۇ|كۆز قاراڭغۇلىشىش/u;
+    const clean = sanitizeSocialText(text);
+    // Remove clinical sentences before substitutions can obscure their meaning.
+    let softened = (clean.match(/[^.!?؟؛]+[.!?؟؛]*/gu) || [])
+      .filter(sentence => !clinical.test(sentence)).join('');
+    softened = softened
+      .replace(/(?:تەبىئىي\s+)?(?:شىپالىق\s+)?خام دورا/gu, 'تەبىئىي ئۆسۈملۈك تەركىبلىرى')
+      .replace(/چاچ چۈشۈشنى توختىتىدۇ/gu, 'چاچنى ئاسراشقا ياردەم بېرىدۇ')
+      .replace(/چاچ چۈشۈشنى توختىتىش/gu, 'چاچنى ئاسراش ۋە قۇۋۋەتلەش')
+      .replace(/تېرە كۆيۈكى ۋە جاراھەتلەرنى ئەسلىگە كەلتۈرۈشكە/gu, 'تېرىنى ئاسراش ۋە يۇمشىتىشقا')
+      .replace(/دورىلىق|دورىلار|دورا/gu, 'تەبىئىي ئۆسۈملۈك')
+      .replace(/تەبىئىي شىپا(?!لىق)/gu, 'تەبىئىي تاللانما')
+      .replace(/شىپالىق/gu, 'ئەنئەنىۋى تەبىئىي')
+      .replace(/داۋالايدۇ|ساقايتىدۇ/gu, 'ئاسراشقا ياردەم بېرىدۇ')
+      .replace(/داۋالاش|ساقايتىش/gu, 'ئاسراش')
+      .replace(/جاراھەتلەرنى|جاراھەتنى/gu, 'تېرىنى')
+      .replace(/جاراھەت/gu, 'تېرە')
+      .replace(/تۈگىتىپ/gu, 'پەسەيتىشكە ياردەم بېرىپ')
+      .replace(/كېسەللىكلىرىنى|كېسەللىكنى|كېسەللىك/gu, 'بىئاراملىقنى')
+      .replace(/\s+([،,:؛.!?؟])/gu, '$1')
+      .replace(/[،,:؛.!?؟]{2,}/gu, match => match.slice(-1))
+      .replace(/^[\s،,:؛.!?؟]+|[\s،,:؛]+$/gu, '')
+      .replace(/\s+/gu, ' ').trim();
+    return !softened || (clinical.test(clean) && softened.length < 20) ? fallback : softened;
+  }
+
+  function buildSocialHashtags(product) {
+    const ug = product.translations?.ug || {};
+    const forbidden = /دورا|دورىلار|دورىلىق|شىپا|شىپالىق|داۋالاش|داۋالايدۇ|تېبابەت|تېبابىتى|تىبابەت|تىبابىتى|كېسەللىك|كېسەل|ئاغرىق|ھەيىز|سۈيدۈك|جاراھەت|قەۋزىيەت|راك|يۆتەل/u;
+    const filler = /^(?:تەبىئىي|ساپ|ئەسلى|ئەنئەنىۋى|خۇشپۇراق|دانە|گىرام|گرام|كىلوگرام|كىلوگىرام|مىللىلىتىر|لىتىر)$/u;
+    const words = sanitizeSocialText(ug.name || product.name)
+      .replace(/\([^()]*\)|（[^（）]*）|\[[^\[\]]*\]/gu, ' ')
+      .replace(/[^\p{L}\s]|\p{Script=Latin}/gu, ' ')
+      .split(/\s+/u)
+      .filter(word => /^[\u0600-\u06ff]+$/u.test(word) && !filler.test(word) && !forbidden.test(word));
+    const category = sanitizeSocialText(`${ug.category || ''} ${product.category || ''}`).toLowerCase();
+    const categories = [
+      [/قۇرۇق|يەل-يېمىش|يېمىش|مېۋە|ياڭاق|بادام/u, '#قۇرۇق_يەل_يېمىش'],
+      [/گۈلقەنت/u, '#تەبىئىي_گۈلقەنت'],
+      [/ماي|ياغ|yağ/u, '#تەبىئىي_مايلار'],
+      [/ئۆسۈملۈك|چاي/u, '#تەبىئىي_ئۆسۈملۈك'],
+      [/گۈزەللىك|پەرۋىش|چاچ|تېرە/u, '#تەبىئىي_پەرۋىش'],
+      [/كىتاب|مەدەنىيەت|قامۇس/u, '#مەدەنىيەت_مىراسى'],
+      [/تېبابەت|تىبابەت|پىششىق|شىپا|şifa|مەجۈن|سوقماق|ئەنئەنىۋى/u, '#ئەنئەنىۋى_مەھسۇلات']
+    ];
+    const categoryTag = categories.find(([pattern]) => pattern.test(category))?.[1] || '#مىللىي_مەھسۇلات';
+    const valid = tag => tag.length <= 35 && /^#[\u0600-\u06ff]+(?:_[\u0600-\u06ff]+)*$/u.test(tag)
+      && !/[^#_\p{L}]/u.test(tag) && !forbidden.test(tag);
+    const tags = ['#تەكلىماكان_سودا_تورى', '#تەكلىماكان_سودا_بازىرى'];
+    const primary = '#' + words.join('_');
+    const singleWordTags = words.length === 1 ? [`#تەبىئىي_${words[0]}`, `#ئەلا_${words[0]}`] : [];
+    const secondary = '#' + (words.length >= 3 ? [words[0], words[words.length - 1]].join('_') : words[words.length - 1] || '');
+    // Reserve the final line for the category, including names that duplicate it.
+    for (const tag of [primary, ...singleWordTags, secondary, ...words.map(word => '#' + word), '#ئۇيغۇر_مەھسۇلاتى', '#تەبىئىي_تاللانما', '#ئېسىل_تاللانما']) {
+      if (tags.length === 4) break;
+      if (valid(tag) && tag !== categoryTag && !tags.includes(tag)) tags.push(tag);
+    }
+    return [...new Set([...tags, categoryTag])].filter(valid).slice(0, 5);
+  }
+
   function updateSocialPreview() {
     const prodId = document.getElementById('socialProductSelect')?.value;
     const previewImg = document.getElementById('socialPreviewImage');
@@ -502,9 +570,9 @@
     const prod = allProducts.find(p => p.id === prodId);
     if (!prod) return;
 
-    if (previewTitle) previewTitle.textContent = `✨ ${sanitizeSocialText(prod.name) || 'تەبىئىي مەھسۇلات'}`;
+    if (previewTitle) previewTitle.textContent = `✨ ${softenSocialMedicalClaims(sanitizeSocialText(prod.translations?.ug?.name || prod.name) || 'تەبىئىي مەھسۇلات')}`;
     if (previewCaption) {
-      previewCaption.textContent = `💰 باھاسى: ₺${Number(prod.price).toLocaleString('en-US')}\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n#تەكلىماكان #ئۇيغۇر_تېبابىتى`;
+      previewCaption.textContent = `💰 باھاسى: ₺${Number(prod.price).toLocaleString('en-US')}\n🛒 زاكاز ئۈچۈن بىيو (Bio) دىن كىرىڭ ياكى ئۇچۇر (DM) يېزىڭ.\n\n@teklimakancom\n\n${buildSocialHashtags(prod).join('\n')}`;
     }
     if (previewImg) {
       const normalImage = prod.image || `/api/product-image?id=${encodeURIComponent(prod.id)}`;

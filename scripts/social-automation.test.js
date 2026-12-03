@@ -317,6 +317,34 @@ test('caption omits current and original prices and points to the official websi
   }
 });
 
+test('generated captions preserve quantities while stripping currency and labeled prices', () => {
+  const { meta } = setup();
+  const quantities = ['(500g)', '(25ml)', '%100', '30 دانە', '1 كىلوگرام'];
+  const prices = ['₺850', '900₺', '1,200 TL', '$25', 'باھاسى: 950',
+    '€ 12.50', '£30', '40 TRY', '50 USD', '60 EUR', '70 لىرا',
+    '80 tl', 'ئەسلى باھاسى： 990', '₺', '$', '€', '£'];
+  for (const field of ['name', 'description']) {
+    for (const translated of [false, true]) {
+      for (const price of prices) {
+        const clean = `ساپ مەھسۇلات ${quantities.join(' ')}`;
+        const copy = `${clean} ${price}`;
+        const input = translated
+          ? { ...product, translations: { ug: { [field]: copy } } }
+          : { ...product, [field]: copy };
+        const expected = translated
+          ? { ...product, translations: { ug: { [field]: clean } } }
+          : { ...product, [field]: clean };
+        const caption = meta.generateSocialCaption(input, { styleIndex: 0 });
+        // Hashtags are derived separately from the original catalog name.
+        assert.equal(caption.split('@teklimakancom')[0],
+          meta.generateSocialCaption(expected, { styleIndex: 0 }).split('@teklimakancom')[0], `${field}: ${price}`);
+        assert.doesNotMatch(caption, /[₺$€£]|850|900|1,200|950|12\.50|990/u);
+        for (const quantity of quantities) assert.ok(caption.includes(quantity), quantity);
+      }
+    }
+  }
+});
+
 function assertWebsiteCaption(caption) {
   assert.match(caption, /بىيو \(Bio\) دىكى رەسمىي تور بېكىتىمىزدە|بىيو \(Bio\) دىكى رەسمىي تور بېكىتىمىزدىن كۆرەلەيسىز/u);
   assert.doesNotMatch(caption, /₺|💰|850|1,?200|800|DM|ئۇچۇر \(DM\)/iu);

@@ -10,13 +10,14 @@ const product = { id: 'PRD-TEST', name: 'سىناق تاۋار', price: 850, old
 
 // Isolated modules: no real credentials, filesystem writes, or network access.
 function setup({ stored = {}, readOnly = true, failRead = false, failPatch = false, missing = false,
-  history = [], products = [product], staticLocal = false, staticRemote = false } = {}) {
+  history = [], products = [product], staticLocal = false, staticRemote = false,
+  graphRequest, telegramRequest, envOverrides = {} } = {}) {
   let translations = { ug: { name: 'ساقلىنىدىغان نام' }, system_auto_push_paused: true, system_social_settings: stored, system_social_history: history };
   const rows = structuredClone(products);
   const calls = [];
   const writes = [];
   const pushCalls = [];
-  const env = { META_PAGE_ACCESS_TOKEN: 'env-secret-token', META_FACEBOOK_PAGE_ID: 'test-page' };
+  const env = { META_PAGE_ACCESS_TOKEN: 'env-secret-token', META_FACEBOOK_PAGE_ID: 'test-page', ...envOverrides };
   const fakeFs = {
     existsSync: file => file.includes(`${path.sep}images${path.sep}products${path.sep}`) ? staticLocal : true,
     readFileSync: () => JSON.stringify({ accessToken: 'local-secret-token' }),
@@ -27,6 +28,14 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
   };
   const fetch = async (url, options = {}) => {
     calls.push({ url, ...options });
+    if (url.startsWith('https://graph.facebook.com/')) {
+      assert.ok(graphRequest, 'Meta requests require an explicit mock');
+      return graphRequest(url, options);
+    }
+    if (url.startsWith('https://api.telegram.org/')) {
+      assert.ok(telegramRequest, 'Telegram requests require an explicit mock');
+      return telegramRequest(url, options);
+    }
     if (options.method === 'HEAD') {
       assert.match(url, /^https:\/\/teklimakan.com\/images\/products\/PRD-\d+-share-ug.jpg$/);
       return { ok: staticRemote };
@@ -309,7 +318,7 @@ test('caption omits current and original prices and points to the official websi
 });
 
 function assertWebsiteCaption(caption) {
-  assert.ok(caption.includes('🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.'));
+  assert.match(caption, /بىيو \(Bio\) دىكى رەسمىي تور بېكىتىمىزدە|بىيو \(Bio\) دىكى رەسمىي تور بېكىتىمىزدىن كۆرەلەيسىز/u);
   assert.doesNotMatch(caption, /₺|💰|850|1,?200|800|DM|ئۇچۇر \(DM\)/iu);
   assertContactFree(caption);
 }
@@ -483,8 +492,182 @@ test('social product queries include the caption and hashtag fields', async () =
   assert.ok(source.includes('select=id,name,brand,category,price,image,translations&'));
 });
 
-test('default social caption has the requested Uyghur copy without links or contacts', () => {
-  const caption = setup().meta.generateSocialCaption(product);
+test('all six styles are distinct and keep every caption field free of contacts, prices and DM', () => {
+  const { meta } = setup();
+  assert.equal(meta.SOCIAL_CAPTION_STYLE_COUNT, 6);
+  const input = { ...product, translations: { ug: {
+    name: 'بادام https://example.com +90 555 160 9999 850₺ ئۇچۇر (DM)',
+    brand: 'تەكلىماكان www.example.org 1200₺ DM',
+    description: 'خام دورا داۋالايدۇ. WhatsApp: 5551600 example.com ١٢٠٠₺ DM ئۇچۇر (DM)'
+  } } };
+  const captions = Array.from({ length: 6 }, (_, styleIndex) => meta.generateSocialCaption(input, { styleIndex }));
+  assert.equal(new Set(captions).size, 6);
+  assert.equal(new Set(captions.map(caption => caption.split('\n')[0])).size, 6);
+  assert.equal(captions[1].split('\n')[0], 'بۈگۈن بادام بىلەن تونۇشۇپ باقايلى.');
+  for (const caption of captions) {
+    assertWebsiteCaption(caption);
+    assert.doesNotMatch(caption, /\p{N}|₺|DM|داۋالايدۇ|خام دورا|دىئاگنوز|دوختۇر/iu);
+    assert.deepEqual(assertSocialHashtags(caption), Array.from(meta.buildSocialHashtags(input)));
+    assert.doesNotMatch(caption.replace('@teklimakancom', '').replace('(Bio)', ''), /\p{Script=Latin}/u);
+  }
+});
+
+test('style selection wraps explicit indices and deterministically varies by product and Istanbul date', () => {
+  const { meta } = setup();
+  const caption = options => meta.generateSocialCaption(product, options);
+  assert.equal(caption({ styleIndex: -1 }), caption({ styleIndex: 5 }));
+  assert.equal(caption({ styleIndex: 12 }), caption({ styleIndex: 0 }));
+  assert.equal(caption(), caption({ date: meta.getIstanbulDateString() }));
+  assert.equal(caption({ styleIndex: 1.5, date: '2026-12-01' }), caption({ date: '2026-12-01' }));
+  const dates = Array.from({ length: 6 }, (_, i) => `2026-12-0${i + 1}`);
+  const dateCaptions = dates.map(date => caption({ date }));
+  assert.equal(new Set(dateCaptions).size, 6);
+  assert.deepEqual(dates.map(date => caption({ date })), dateCaptions);
+  const products = Array.from({ length: 6 }, (_, i) => ({ ...product, id: `PRD-${i}` }));
+  const productCaptions = products.map(p => meta.generateSocialCaption(p, { date: dates[0] }));
+  assert.equal(new Set(productCaptions).size, 6);
+  assert.deepEqual(products.map(p => meta.generateSocialCaption(p, { date: dates[0] })), productCaptions);
+});
+
+test('safety brake recognizes all specified codes and messages but excludes transient failures', () => {
+  const { isMetaSafetyBrakeError } = setup().meta;
+  for (const errorCode of [4, 10, 17, 32, 190, 200, 368, 613, 2207050, 2207051]) {
+    assert.equal(isMetaSafetyBrakeError({ success: false, errorCode }), true);
+    assert.equal(isMetaSafetyBrakeError({ success: true, errorCode }), false);
+  }
+  for (const error of ['Restricted', 'blocked', 'policy', 'community standards', 'spam', 'suspended',
+    'limit reached', 'permission', 'kısıtlama', 'yasaklı', 'Action blocked',
+    'Error validating access token: Session has expired', 'Session has expired', 'OAuth error']) {
+    assert.equal(isMetaSafetyBrakeError({ success: false, error }), true, error);
+  }
+  for (const error of ['getaddrinfo ENOTFOUND policy.example.com', 'ECONNRESET policy.example.com',
+    'ETIMEDOUT policy.example.com', 'EAI_AGAIN policy.example.com', 'fetch failed policy.example.com']) {
+    for (const errorCode of [null, undefined]) {
+      assert.equal(isMetaSafetyBrakeError({ success: false, errorCode, error }), false, error);
+    }
+    assert.equal(isMetaSafetyBrakeError({ success: false, errorCode: 190, error }), true, error);
+  }
+  for (const result of [null, undefined, {}, { errorCode: 368 },
+    ...['ETIMEDOUT', 'fetch failed', '500 server hiccup'].map(error => ({ success: false, error }))]) {
+    assert.equal(isMetaSafetyBrakeError(result), false);
+  }
+});
+
+test('Facebook and both Instagram failure stages preserve Graph error codes and subcodes', async () => {
+  for (const stage of ['facebook', 'container', 'publish']) {
+    const ctx = setup({ graphRequest: async url => {
+      if (stage === 'publish' && url.endsWith('/media')) return { ok: true, json: async () => ({ id: 'container' }) };
+      return { ok: false, status: 400, json: async () => ({ error: { message: 'denied', code: 190, error_subcode: 463 } }) };
+    } });
+    const args = { imageUrl: 'https://teklimakan.com/card.jpg', caption: 'سىناق', pageId: 'page', instagramId: 'ig', accessToken: 'test' };
+    const result = await (stage === 'facebook' ? ctx.meta.publishToFacebookPage(args) : ctx.meta.publishToInstagram(args));
+    assert.equal(result.success, false);
+    assert.equal(result.error, 'denied');
+    assert.equal(result.errorCode, 190);
+    assert.equal(result.errorSubcode, 463);
+  }
+});
+
+const telegramEnv = { TELEGRAM_BOT_TOKEN: 'test-bot-secret', TELEGRAM_TARGET_CHAT_ID: 'test-chat', META_INSTAGRAM_ACCOUNT_ID: 'test-ig' };
+const blockedGraph = async () => ({ ok: false, status: 400, json: async () => ({
+  error: { code: 368, error_subcode: 99, message: 'Action blocked: community standards <policy> & test-bot-secret env-secret-token' }
+}) });
+
+test('Meta HTTP 400 code 368 durably pauses posting and sends an escaped Telegram HTML alert', async () => {
+  const ctx = setup({ envOverrides: telegramEnv, graphRequest: blockedGraph,
+    telegramRequest: async () => ({ ok: true, json: async () => ({ ok: true }) }) });
+  const result = await ctx.meta.publishToSocialChannels({ product: { ...product, name: 'سىناق <تاۋار> &' }, force: true });
+  assert.equal(result.success, false);
+  assert.equal(result.safetyBrakeTriggered, true);
+  assert.equal(result.safetyBrakeAlertSent, true);
+  for (const platform of ['facebook', 'instagram']) {
+    assert.equal(result[platform].errorCode, 368);
+    assert.equal(result[platform].errorSubcode, 99);
+  }
+  assert.equal(ctx.translations().system_social_settings.autoPostPaused, true);
+  assert.equal(ctx.translations().ug.name, 'ساقلىنىدىغان نام');
+  assert.equal(ctx.translations().system_auto_push_paused, true);
+  const patches = ctx.calls.filter(call => call.method === 'PATCH');
+  assert.equal(patches.length, 1);
+  assert.equal(JSON.parse(patches[0].body).translations.system_social_settings.autoPostPaused, true);
+  const alerts = ctx.calls.filter(call => call.url.startsWith('https://api.telegram.org/'));
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].url, `https://api.telegram.org/bot${telegramEnv.TELEGRAM_BOT_TOKEN}/sendMessage`);
+  const alert = JSON.parse(alerts[0].body);
+  assert.equal(alert.parse_mode, 'HTML');
+  assert.equal(alert.chat_id, telegramEnv.TELEGRAM_TARGET_CHAT_ID);
+  assert.match(alert.text, /فېيسبۇك/);
+  assert.match(alert.text, /ئىنستاگرام/);
+  assert.match(alert.text, /سىناق &lt;تاۋار&gt; &amp;/);
+  assert.match(alert.text, /PRD-TEST/);
+  assert.match(alert.text, /Action blocked: community standards &lt;policy&gt; &amp;/);
+  assert.match(alert.text, /autoPostPaused: true/);
+  assert.doesNotMatch(alerts[0].body + JSON.stringify(patches), /test-bot-secret|env-secret-token/);
+  assert.equal(ctx.writes.length, 0);
+});
+
+test('a restriction on one platform still pauses after a successful post on the other', async () => {
+  const ctx = setup({ envOverrides: telegramEnv, graphRequest: async url => url.endsWith('/photos')
+    ? { ok: true, json: async () => ({ id: 'fb-photo', post_id: 'fb-post' }) }
+    : blockedGraph(), telegramRequest: async () => ({ ok: true, json: async () => ({ ok: true }) }) });
+  const result = await ctx.meta.publishToSocialChannels({ product, force: true });
+  assert.equal(result.success, true);
+  assert.equal(result.safetyBrakeTriggered, true);
+  assert.equal(ctx.translations().system_social_settings.autoPostPaused, true);
+  assert.equal(ctx.translations().system_social_history[0].facebook_post_id, 'fb-post');
+  const alert = JSON.parse(ctx.calls.find(call => call.url.includes('api.telegram.org')).body);
+  assert.match(alert.text, /ئىنستاگرام/);
+  assert.doesNotMatch(alert.text, /فېيسبۇك/);
+  const paused = await ctx.meta.publishToSocialChannels({ product });
+  assert.equal(paused.paused, true);
+  assert.equal(paused.safetyBrakeTriggered, false);
+});
+
+test('successful publication does not pause or send alerts', async () => {
+  const ctx = setup({ graphRequest: async () => ({ ok: true, json: async () => ({ id: 'fb-photo' }) }) });
+  const result = await ctx.meta.publishToSocialChannels({ product, force: true });
+  assert.equal(result.success, true);
+  assert.equal(result.safetyBrakeTriggered, false);
+  assert.equal(ctx.translations().system_social_settings.autoPostPaused, undefined);
+  assert.ok(ctx.calls.every(call => !call.url.includes('api.telegram.org')));
+});
+
+test('transient fetch failures do not pause posting or send Telegram alerts', async () => {
+  const ctx = setup({ envOverrides: telegramEnv, graphRequest: async () => { throw new Error('fetch failed'); } });
+  const result = await ctx.meta.publishToSocialChannels({ product, force: true });
+  assert.equal(result.safetyBrakeTriggered, false);
+  assert.equal(result.safetyBrakeAlertSent, false);
+  assert.equal(ctx.translations().system_social_settings.autoPostPaused, undefined);
+  assert.equal(ctx.calls.filter(call => call.method === 'PATCH' || call.url.includes('api.telegram.org')).length, 0);
+});
+
+test('brake response survives persistence and Telegram failures, and missing alert credentials skip safely', async () => {
+  for (const options of [
+    {},
+    { envOverrides: { TELEGRAM_BOT_TOKEN: 'test-bot-secret' } },
+    { envOverrides: { TELEGRAM_TARGET_CHAT_ID: 'test-chat' } },
+    { envOverrides: telegramEnv, telegramRequest: async () => { throw new Error('secret URL must not escape'); } },
+    { envOverrides: telegramEnv, telegramRequest: async () => ({ ok: false }) },
+    { envOverrides: telegramEnv, telegramRequest: async () => ({ ok: true, json: async () => ({ ok: false }) }) }
+  ]) {
+    const ctx = setup({ ...options, failPatch: true, graphRequest: blockedGraph });
+    const result = await ctx.meta.publishToSocialChannels({ product, force: true });
+    assert.equal(result.safetyBrakeTriggered, true);
+    assert.equal(result.safetyBrakeAlertSent, false);
+    assert.equal(ctx.calls.filter(call => call.method === 'PATCH').length, 1);
+    if (!options.telegramRequest) assert.ok(ctx.calls.every(call => !call.url.includes('api.telegram.org')));
+  }
+});
+
+test('dry run never triggers the brake or dispatches even with policy failures configured', async () => {
+  const ctx = setup({ envOverrides: telegramEnv, graphRequest: blockedGraph });
+  const result = await ctx.meta.publishToSocialChannels({ product, force: true, dryRun: true });
+  assert.equal(result.safetyBrakeTriggered, false);
+  assert.ok(ctx.calls.every(call => !call.method && call.url.includes('/rest/v1/')));
+});
+
+test('first social caption style has warm Uyghur copy without links or contacts', () => {
+  const caption = setup().meta.generateSocialCaption(product, { styleIndex: 0 });
   assert.equal(caption, [
     '✨ بۈگۈنكى ئېسىل تاللانما: سىناق تاۋار',
     '🏷️ ماركىسى: تەكلىماكان سۇپىسى',
@@ -494,7 +677,7 @@ test('default social caption has the requested Uyghur copy without links or cont
     '',
     '🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.',
     '',
-    '🚚 تۈركىيە بويىچە تېز ھەم ئىشەنچلىك يەتكۈزۈش كاپالىتى بار!',
+    'كېيىن تەپسىلىي كۆرۈش ئۈچۈن ساقلاپ قويۇڭ.',
     '',
     '@teklimakancom',
     '',
@@ -547,12 +730,12 @@ test('caption sanitizes before truncation and supplies fallbacks for emptied fie
   const unsafe = 'https://teklimakan.com/p/prd-100 WhatsApp 0555 160 9999';
   const empty = meta.generateSocialCaption({ ...product, name: unsafe, brand: unsafe, description: unsafe });
   assertContactFree(empty);
-  assert.match(empty, /تاللانما: تەبىئىي مەھسۇلات/);
+  assert.match(empty.split('\n')[0], /تەبىئىي مەھسۇلات/);
   assert.match(empty, /ماركىسى: تەكلىماكان سۇپىسى/);
   assert.match(empty, /ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات/);
   const long = meta.generateSocialCaption({ ...product, description: `${unsafe} ${'ساپ '.repeat(100)} ${unsafe}` });
   assertContactFree(long);
-  const description = long.split('🌿 ئالاھىدىلىكى:\n')[1].split('\n')[0];
+  const description = long.split('\n')[4];
   assert.ok(description.length <= 300);
   assert.equal(description, description.trim());
 });

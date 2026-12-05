@@ -9,6 +9,19 @@ const root = path.resolve(__dirname, '..');
 const read = file => new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(path.join(root, file)));
 const scripts = dir => fs.readdirSync(path.join(root, dir)).filter(name => name.endsWith('.js')).map(name => `${dir}/${name}`);
 
+test('homepage WhatsApp greetings decode as clean Uyghur UTF-8', () => {
+  const links = [...read('index.html').matchAll(/https:\/\/wa\.me\/[^"'\s<>]*[?&](?:amp;)?text=([^"'\s<>&]*)/g)];
+  assert.ok(links.length > 0, 'Expected a WhatsApp greeting link');
+  for (const [, encoded] of links) {
+    const greeting = decodeURIComponent(encoded);
+    assert.match(greeting, /^[ئاەبپتجچخدرزژسشغفقكگڭلمنھوىۇۆۈۋېيە ،؛؟.!0-9]+$/u);
+  }
+  const expected = 'ئەسسالامۇ ئەلەيكۇم، تەكلىماكان تور تاللا بازىرى مەھسۇلاتلىرى توغرىسىدا مەسلىھەت سورىماقچى ئىدىم.';
+  const hub = read('index.html').match(/href="https:\/\/wa\.me\/\d+\?text=([^"]+)"[^>]*class="hub-menu-item hub-item-whatsapp"/);
+  assert.ok(hub, 'Expected the floating WhatsApp contact link');
+  assert.equal(hub[1], encodeURIComponent(expected));
+});
+
 test('backend, cargo and admin broadcasts have no dependency on the other site', () => {
   assert.equal(fs.existsSync(path.join(root, 'lib/notification-relay.js')), false);
   const apis = scripts('api');

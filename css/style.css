@@ -1587,7 +1587,7 @@ html[data-theme="dark"] .store-bottom-nav {
   max-width: 580px;
   margin: 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-around;
   position: relative;
 }
@@ -1600,17 +1600,18 @@ html[dir="ltr"] .store-bottom-nav-container {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 0.35rem 0.75rem;
+  padding: 0.35rem 0.5rem 0.25rem;
   color: var(--text-main, #334155);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   text-decoration: none;
   user-select: none;
-  flex: 1;
-  max-width: 140px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 150px;
   position: relative;
   outline: none;
 }
@@ -1646,7 +1647,8 @@ html[dir="ltr"] .store-bottom-nav-container {
 .bottom-nav-text {
   font-size: 0.78rem;
   font-weight: 700;
-  margin-top: 2px;
+  line-height: 1.3;
+  margin-top: 4px;
   white-space: nowrap;
   letter-spacing: 0.2px;
 }
@@ -1654,12 +1656,21 @@ html[dir="ltr"] .store-bottom-nav-container {
 /* مەركىزىي سېۋەت كۇنۇپكىسى (Elevated Highlighted Cart Button) */
 .bottom-nav-cart {
   position: relative;
-  margin-top: -14px;
+  margin-top: 0;
+}
+
+.bottom-nav-cart-badge-wrap {
+  height: 32px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: visible;
 }
 
 .bottom-nav-cart-circle {
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: #ffffff !important;
@@ -2318,6 +2329,7 @@ body {
 }
 
 .product-card-thumb img {
+  background: #ffffff;
   position: absolute;
   top: 0;
   left: 0;
@@ -2399,15 +2411,37 @@ body {
 .product-title {
   font-size: 1.15rem;
   font-weight: 800;
-  line-height: 1.5;
-  margin-bottom: 0.35rem;
+  line-height: 1.42;
+  margin-bottom: 0.25rem;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  height: 3.4rem;
+  height: 3.1rem;
   cursor: pointer;
   transition: color 0.2s ease;
+}
+
+.product-unit-line {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+  min-height: 1.15rem;
+  margin-bottom: 0.35rem;
+}
+
+.product-discount-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #fee2e2;
+  color: #dc2626;
+  line-height: 1.3;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .product-title:hover {
@@ -2576,7 +2610,8 @@ body {
 .product-pricing {
   display: flex;
   align-items: baseline;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.45rem;
   margin-top: auto;
   margin-bottom: 1rem;
 }
@@ -6207,7 +6242,7 @@ body.dark-mode .shelf-nav-btn:hover {
   width: 100%;
   aspect-ratio: 1 / 1;
   overflow: hidden;
-  background: #f8fafc;
+  background: #ffffff;
 }
 
 .shelf-card-img {
@@ -6434,8 +6469,12 @@ body.dark-mode .shelf-card-title {
   color: #cbd5e1;
 }
 
-body.dark-mode .shelf-card-thumb-wrap {
-  background: #020617;
+body.dark-mode .product-card-thumb,
+body.dark-mode .product-card-thumb img,
+body.dark-mode .shelf-card-thumb-wrap,
+body.dark-mode .shelf-card-img,
+body.dark-mode .quick-view-media {
+  background: #ffffff;
 }
 
 body.dark-mode .shelf-card-wish-btn {
@@ -7738,4 +7777,48 @@ html[dir="rtl"] .track-timeline-bar-fill {
   .app-dl-qr-box {
     display: none !important;
   }
+}
+/* ئاپتوماتىك ئېتىبار ۋە تېز كۆرۈش تەپسىلاتلىرى */
+.promo-second-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #065f46;
+  font-size: .75rem;
+  font-weight: 800;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.cart-promo-savings { color: #059669; font-weight: 800; font-size: .85rem; margin-block: .4rem; }
+.qv-specs-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin-block-end: 1rem; direction: rtl; }
+.qv-spec-box { display: flex; flex-direction: column; gap: .3rem; border: 1px solid var(--border-color); border-radius: 10px; padding: .65rem; min-width: 0; overflow-wrap: anywhere; }
+.qv-spec-box small { color: var(--text-muted); font-size: .72rem; }
+.qv-spec-box strong { font-size: .85rem; line-height: 1.7; }
+.qv-bundle-selector { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin-block-end: 1rem; direction: rtl; }
+.qv-bundle-card { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: .4rem; padding: .8rem .5rem; border: 2px solid var(--border-color); border-radius: 12px; background: var(--bg-main); color: var(--text-main); font: inherit; text-align: center; cursor: pointer; line-height: 1.7; }
+.qv-bundle-card.active { border-color: #059669; box-shadow: 0 0 0 2px #10b98122; }
+.qv-bundle-card strong { color: #059669; }
+.qv-bundle-card del { color: var(--text-muted); font-size: .85rem; }
+.qv-bundle-saving { border-radius: 999px; padding: .2rem .6rem; background: #047857; color: #ffffff; font-size: .75rem; font-weight: 800; }
+.qv-similar-section { margin-block-start: 1.5rem; padding-block-start: 1rem; border-block-start: 1px solid var(--border-color); direction: rtl; }
+.qv-similar-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: .8rem; }
+.qv-similar-header h3 { font-size: 1.1rem; }
+.qv-similar-header button, .qv-similar-add-btn { display: inline-grid; place-items: center; inline-size: 36px; block-size: 36px; border-radius: 50%; border: 1px solid var(--border-color); background: var(--bg-main); color: var(--text-main); font: inherit; font-size: 1.2rem; cursor: pointer; }
+.qv-similar-track { display: flex; gap: .75rem; overflow-x: auto; overscroll-behavior-inline: contain; scroll-snap-type: x proximity; padding-block: .25rem .75rem; }
+.qv-similar-card { display: flex; flex-direction: column; flex: 0 0 170px; min-width: 0; scroll-snap-align: start; padding: .65rem; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff; color: #0f172a; cursor: pointer; }
+.qv-similar-card h4 { margin-block: .5rem; font-size: .9rem; line-height: 1.7; min-height: 3.4em; overflow-wrap: anywhere; }
+.qv-similar-card > strong { color: #047857; }
+.qv-similar-thumb, .qv-similar-thumb img,
+body.dark-mode .qv-similar-thumb, body.dark-mode .qv-similar-thumb img { background: #ffffff; }
+.qv-similar-thumb { display: grid; place-items: center; border-radius: 8px; overflow: hidden; aspect-ratio: 1; }
+.qv-similar-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.qv-similar-bottom { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-block-start: auto; padding-block-start: .65rem; }
+.qv-similar-add-btn { margin-inline-start: auto; background: #047857; color: #ffffff; border-color: #047857; flex-shrink: 0; }
+.qv-bundle-card:focus-visible, .qv-similar-card:focus-visible, .qv-similar-section button:focus-visible { outline: 3px solid #10b981; outline-offset: 3px; }
+@media (max-width: 600px) {
+  .qv-specs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qv-bundle-card { font-size: .85rem; }
+  .qv-similar-card { flex-basis: 150px; }
 }

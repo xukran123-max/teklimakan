@@ -416,10 +416,10 @@ test('review UI integration preserves UTF-8 Uyghur labels, RTL, inherited fonts 
 });
 
 // These renderers are named createSingleProductCard and openQuickView in this repository.
-function storefrontCards(product) {
+function storefrontCards(product, products = [product]) {
   const source = read('js/app.js');
   new vm.Script(source, { filename: 'js/app.js' });
-  const names = ['approvedProductReviewStats', 'getMerchantBadgeHtml', 'getAgentBadgeHtml', 'createSingleProductCard', 'createShowcaseShelfElement', 'openQuickView'];
+  const names = ['escapeStorefrontHtml', 'storefrontImageUrl', 'secondItemPromoTotals', 'extractProductSpecs', 'selectSimilarProducts', 'quickBuyPricing', 'formatCardUnitLabel', 'productDiscountPercent', 'approvedProductReviewStats', 'getMerchantBadgeHtml', 'getAgentBadgeHtml', 'createSingleProductCard', 'createShowcaseShelfElement', 'openQuickView'];
   const functions = names.map(name => {
     const start = source.indexOf(`function ${name}(`);
     assert.ok(start >= 0, name);
@@ -428,11 +428,29 @@ function storefrontCards(product) {
     return source.slice(start, start + 1 + next.index);
   }).join('\n');
   class Element {
-    constructor() { this.children = []; this.dataset = {}; this.style = {}; this.innerHTML = ''; this.classList = { add() {}, remove() {} }; }
+    constructor() {
+      this.children = []; this.dataset = {}; this.style = {}; this.innerHTML = ''; this.events = {}; this.selectors = new Map(); this.attributes = {};
+      this.classes = new Set();
+      this.classList = { add: v => this.classes.add(v), remove: v => this.classes.delete(v), toggle: (v, on) => on ? this.classes.add(v) : this.classes.delete(v), contains: v => this.classes.has(v) };
+    }
     appendChild(el) { this.children.push(el); return el; }
-    setAttribute() {}
-    addEventListener() {}
-    querySelector() { return null; }
+    setAttribute(key, value) { this.attributes[key] = value; }
+    addEventListener(name, handler) { this.events[name] = handler; }
+    scrollBy(options) { this.scrolledBy = options; }
+    querySelectorAll(selector) {
+      if (this.selectors.has(selector)) return this.selectors.get(selector);
+      const matches = [...this.innerHTML.matchAll(/<\w+\b([^>]*)>/g)].filter(m => selector[0] === '.'
+        ? (m[1].match(/class="([^"]*)"/)?.[1] || '').split(' ').includes(selector.slice(1))
+        : m[1].includes(`id="${selector.slice(1)}"`));
+      const result = matches.map(m => {
+        const el = new Element(); el.innerHTML = this.innerHTML;
+        for (const [, key, value] of m[1].matchAll(/data-([\w-]+)="([^"]*)"/g)) el.dataset[key.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
+        for (const cls of (m[1].match(/class="([^"]*)"/)?.[1] || '').split(' ')) el.classes.add(cls);
+        return el;
+      });
+      this.selectors.set(selector, result); return result;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   }
   const roots = new Map();
   const document = {
@@ -446,16 +464,25 @@ function storefrontCards(product) {
   };
   const store = {
     isInWishlist: () => false, formatPrice: value => `₺${Number(value).toFixed(2)}`,
-    getProductById: () => product,
+    getProductById: id => products.find(p => String(p.id) === String(id)),
+    getProducts: () => products, getLocalizedProduct: p => p,
+    convertPrice: v => v, getFreeShippingThreshold: () => 1000,
+    addToCart: (id, qty) => { added.push({ id, qty }); return { success: true, message: 'سېۋەتكە قوشۇلدى' }; },
     getCharityFundConfig: () => ({ enabled: true, percentage: 5 })
   };
   let mounted;
+  const added = [], toasts = [];
+  let cartUpdates = 0;
   const context = {
     document, window: { appI18n: i18n, appStore: store, TeklimakanReviews: { mountProductReviews: p => { mounted = p; } } },
-    requestAnimationFrame() {}, updateProductJsonLd() {}
+    requestAnimationFrame() {}, updateProductJsonLd() {},
+    updateCartUI() { cartUpdates++; }, showToast(...args) { toasts.push(args); }
   };
   vm.runInNewContext(functions, context);
   return {
+    context, roots, added, toasts, get cartUpdates() { return cartUpdates; },
+    unit: p => context.formatCardUnitLabel(p),
+    discount: (price, oldPrice) => context.productDiscountPercent(price, oldPrice),
     stats: p => context.approvedProductReviewStats(p),
     card: () => context.createSingleProductCard(product, i18n, store).innerHTML,
     shelf: () => context.createShowcaseShelfElement({ id: 'test', title: 'مەھسۇلاتلار', products: [product] }).children[1].children[1].children[0].innerHTML,
@@ -464,6 +491,192 @@ function storefrontCards(product) {
 }
 const cardProduct = extra => ({ id: 'PRD-123', name: 'سىناق مەھسۇلاتى', price: 25, oldPrice: 30, unit: 'دانە', stock: 39, ratingCount: 38, sales: 66, category: 'يېمەكلىك', brand: 'سىناق ماركىسى', agentId: 'AG-123', description: 'مەھسۇلاتنىڭ تولۇق چۈشەندۈرۈشى', translations: { ug_reviews: [] }, ...extra });
 const cardReviews = () => [review('approved', 4), review('approved', '5'), review('pending', 1), review('rejected', 2), null, review('approved', 'bad'), review('approved', 0), review('approved', 6), review('approved', Infinity)];
+
+test('second-item totals normalize quantities and round each monetary amount', () => {
+  const { context } = storefrontCards(cardProduct());
+  for (const [quantity, gross, savings, net, discountedUnits] of [
+    [0, 0, 0, 0, 0], [1, 540, 0, 540, 0], [2, 1080, 270, 810, 1],
+    [3, 1620, 270, 1350, 1], [4, 2160, 540, 1620, 2], ['2.9', 1080, 270, 810, 1]
+  ]) assert.deepEqual(JSON.parse(JSON.stringify(context.secondItemPromoTotals(540, quantity))), { gross, savings, net, discountedUnits });
+  for (const args of [[0, 2], [-4, 2], ['bad', 2], [540, -1], [540, 'bad']]) assert.equal(context.secondItemPromoTotals(...args).net, 0);
+  assert.equal(context.secondItemPromoTotals(19.99, 2).savings, 10);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.secondItemPromoTotals(101, 2))), { gross: 202, savings: 51, net: 151, discountedUnits: 1 });
+});
+
+test('spec extraction localizes measurements and legacy packaging without leaking Turkish or HTML', () => {
+  const { context } = storefrontCards(cardProduct());
+  const i18n = { getCategoryName: () => 'يېمەكلىك', getBadgeName: value => value };
+  const specs = context.extractProductSpecs({ name: 'مەجۈن 250g', badge: 'تەبىئىي', unit: 'Cam Şişe (Gramlık)' }, i18n);
+  assert.deepEqual(JSON.parse(JSON.stringify(specs)), { feature: 'تەبىئىي', amount: '250 گرام', packaging: 'ئەينەك شىشە', category: 'يېمەكلىك' });
+  for (const [unit, amount, packaging] of [['1,5kg خالتا', '1,5 كىلوگرام', 'خالتا'], ['30دانە قۇتا', '30دانە', 'قۇتا'], ['500ml بوتۇلكا', '500 مىللىلىتىر', 'بوتۇلكا']]) {
+    const result = context.extractProductSpecs({ unit }); assert.equal(result.amount, amount); assert.equal(result.packaging, packaging);
+  }
+  const fallback = context.extractProductSpecs({ badge: '<img onerror=alert(1)>تەبىئىي', unit: 'Kutu', category: 'Gıda' }, { getCategoryName: v => v });
+  assert.equal(fallback.feature, 'تەبىئىي'); assert.equal(fallback.category, 'ئەنئەنىۋى مەھسۇلات'); assert.equal(fallback.packaging, 'قۇتا');
+  assert.doesNotMatch(JSON.stringify(fallback), /[<>]|Kutu|Gıda/);
+  assert.equal(context.escapeStorefrontHtml('<شىشە>"&\''), '&lt;شىشە&gt;&quot;&amp;&#39;');
+  assert.equal(context.extractProductSpecs({ unit: '1g', translations: { ug: { unit: '2mg ئورالما' } } }).amount, '2 مىللىگرام');
+});
+
+test('similar product selection prioritizes category, rejects unavailable/unapproved entries and respects limits without mutation', () => {
+  const { context } = storefrontCards(cardProduct());
+  const current = cardProduct();
+  const products = [current, cardProduct({ id: 'other', category: 'باشقا' }), cardProduct({ id: 'same' }), cardProduct({ id: 'out', stock: 0 }), cardProduct({ id: 'rejected', approvalStatus: 'rejected' }), cardProduct({ id: 'pending', approval_status: 'pending' })];
+  const before = JSON.stringify(products);
+  assert.deepEqual(Array.from(context.selectSimilarProducts(products, current), p => p.id), ['same', 'other']);
+  assert.deepEqual(Array.from(context.selectSimilarProducts(products, current, 1), p => p.id), ['same']);
+  assert.equal(context.selectSimilarProducts(products, current, 0).length, 0);
+  const many = [...products, ...Array.from({ length: 7 }, (_, i) => cardProduct({ id: 'same' + i }))];
+  assert.equal(context.selectSimilarProducts(many, current).length, 6);
+  assert.ok(context.selectSimilarProducts(many, current).every(p => p.category === current.category));
+  assert.equal(JSON.stringify(products), before);
+});
+
+test('similar products canonicalize localized and raw categories on both sides', () => {
+  const { context } = storefrontCards(cardProduct());
+  const i18n = { getCategoryName: category => String(category).trim().toLowerCase() === 'food' ? 'يېمەكلىك' : category };
+  const localized = cardProduct();
+  const raw = cardProduct({ id: 'raw', category: ' FOOD ' });
+  const translated = cardProduct({ id: 'translated', category: 'food', translations: { ug: { category: ' يېمەكلىك ' } } });
+  const others = Array.from({ length: 6 }, (_, i) => cardProduct({ id: 'other' + i, category: 'باشقا' }));
+  const products = [...others, raw, translated];
+  const before = JSON.stringify(products);
+  assert.deepEqual(Array.from(context.selectSimilarProducts(products, localized, 2, i18n), p => p.id), ['raw', 'translated']);
+  assert.deepEqual(Array.from(context.selectSimilarProducts([...others, translated], localized, 1), p => p.id), ['translated']);
+  assert.deepEqual(Array.from(context.selectSimilarProducts([...others, localized], raw, 1, i18n), p => p.id), [localized.id]);
+  assert.equal(JSON.stringify(products), before);
+
+  const b = storefrontCards(localized, [localized, ...products]);
+  b.context.window.appI18n.getCategoryName = i18n.getCategoryName;
+  const html = b.modal();
+  assert.ok(html.indexOf('data-id="raw"') < html.indexOf('data-id="other0"'));
+});
+
+test('promotion pills require two available units and a positive price', () => {
+  for (const [stock, price, expected] of [[0, 540, false], [1, 540, false], [2, 540, true], ['3', '540', true], [2, 0, false]]) {
+    assert.equal(storefrontCards(cardProduct({ stock, price })).card().includes('promo-second-pill'), expected);
+  }
+});
+
+test('quick view bundles, reviews and similar quick-add render safely and stay synchronized with quantity', () => {
+  const product = cardProduct({ price: 540 });
+  const other = cardProduct({ id: 'PRD-456', name: '<img src=x onerror=alert(1)>شىشە', image: 'javascript:alert(1)' });
+  const b = storefrontCards(product, [product, other]); const html = b.modal();
+  for (const value of ['qv-specs-grid', 'qv-bundle-selector', '₺270.00 تېجىلىدۇ!', '₺810.00', 'quickViewReviewsSection', 'quickViewSimilarSection', 'qv-similar-add-btn', 'aria-label="سېۋەتكە قوشۇش">+']) assert.ok(html.includes(value), value);
+  assert.ok(html.indexOf('qv-specs-grid') < html.indexOf('qv-bundle-selector'));
+  assert.ok(html.indexOf('quickViewReviewsSection') < html.indexOf('quickViewSimilarSection'));
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/); assert.doesNotMatch(html, /src="javascript:|<img src=x/);
+  const body = b.roots.get('quickViewModalBody'), cards = body.querySelectorAll('.qv-bundle-card');
+  cards[1].events.click(); assert.equal(b.roots.get('modalQtyInput').value, 2); assert.equal(cards[1].classList.contains('active'), true);
+  b.roots.get('modalQtyPlus').events.click(); assert.equal(b.roots.get('modalQtyInput').value, 3); assert.equal(cards[1].classList.contains('active'), true);
+  b.roots.get('modalQtyMinus').events.click(); b.roots.get('modalQtyMinus').events.click();
+  assert.equal(b.roots.get('modalQtyInput').value, 1); assert.equal(cards[0].classList.contains('active'), true);
+  cards[1].events.click(); cards[0].events.click(); assert.equal(b.roots.get('modalQtyInput').value, 1);
+  const similar = body.querySelector('#quickViewSimilarSection'); let stopped = false;
+  const track = similar.querySelector('.qv-similar-track'); track.clientWidth = 400;
+  similar.querySelector('#qvSimilarNext').events.click(); assert.equal(track.scrolledBy.left, -320);
+  similar.querySelector('#qvSimilarPrev').events.click(); assert.equal(track.scrolledBy.left, 320);
+  similar.querySelectorAll('.qv-similar-add-btn')[0].events.click({ stopPropagation() { stopped = true; } });
+  assert.equal(stopped, true); assert.deepEqual(b.added, [{ id: other.id, qty: 1 }]); assert.equal(b.cartUpdates, 1); assert.equal(b.toasts[0][1], 'success');
+  similar.querySelectorAll('.qv-similar-card')[0].events.click(); assert.equal(b.roots.get('quickViewModal').dataset.productId, other.id); assert.equal(body.scrollTop, 0);
+  assert.doesNotMatch(storefrontCards(cardProduct({ stock: 1 })).modal(), /qv-bundle-selector|quickViewSimilarSection/);
+});
+
+test('card and detail text escape hostile product and merchant strings without executing markup', () => {
+  const payload = '<img src=x onerror=alert(1)>ئەسلى';
+  const b = storefrontCards(cardProduct({ name: payload, unit: payload, badge: payload, description: payload, merchantBadge: payload, agentId: payload }));
+  for (const html of [b.card(), b.modal()]) {
+    assert.doesNotMatch(html, /<img src=x/);
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+    assert.doesNotMatch(html, /\uFFFD/);
+  }
+});
+
+test('quick buy preview and submitted manual orders use the same discounted totals and net shipping threshold', () => {
+  const { context } = storefrontCards(cardProduct());
+  for (const qty of [1, 2, 3, 4]) {
+    const result = context.quickBuyPricing(540, qty, { convertPrice: v => v, getFreeShippingThreshold: () => 1000 });
+    assert.equal(result.net, [0, 540, 810, 1350, 1620][qty]);
+    assert.equal(result.deliveryFeeCny, [0, 135, 205, 0, 0][qty]);
+    assert.equal(result.totalCny, result.net + result.deliveryFeeCny);
+  }
+  const source = read('js/app.js');
+  assert.match(source, /totalCny: total \} = quickBuyPricing\(singlePrice, currentQuickBuyQty, window.appStore\)/);
+  assert.match(source, /const promoTotals = quickBuyPricing\(currentQuickBuyProduct.price, currentQuickBuyQty, window.appStore\)/);
+  assert.match(source, /discountCny: promoTotals.savings/); assert.match(source, /deliveryFeeCny: promoTotals.deliveryFeeCny/);
+  assert.match(source, /🔥 2-سى %50 ئېتىبار: -\$\{window.appStore.formatPrice\(promoTotals.savings\)\}/);
+});
+
+test('quick buy quantity controls update preview and submit identical promotion/shipping amounts', async () => {
+  const source = read('js/app.js');
+  const b = storefrontCards(cardProduct({ price: 540 }));
+  const context = b.context;
+  context.currentQuickBuyProduct = cardProduct({ price: 540 }); context.currentQuickBuyQty = 1;
+  const get = id => context.document.getElementById(id);
+  for (const [id, value] of Object.entries({ quickBuyCustName: 'Customer', quickBuyCustPhone: '05551234567', quickBuyCustCity: 'City', quickBuyCustDistrict: 'District', quickBuyCustAddress: 'Street 123' })) get(id).value = value;
+  context.document.querySelector = () => ({ value: 'بانكا' });
+  context.console = console;
+  let submitted;
+  context.window.appStore.addAdminManualOrder = data => { submitted = data; return { success: false, message: 'سىناق' }; };
+  const totalStart = source.indexOf('  function updateQuickBuyTotal('), setupStart = source.indexOf('  (function setupQuickBuyListeners()');
+  const setupEnd = source.indexOf('  })();', setupStart) + '  })();'.length;
+  vm.runInNewContext(source.slice(totalStart, setupStart) + source.slice(setupStart, setupEnd), context);
+  for (const quantity of [1, 2, 3, 4]) {
+    if (quantity > 1) get('quickBuyQtyPlus').events.click(); else context.updateQuickBuyTotal();
+    const expected = context.quickBuyPricing(540, quantity, context.window.appStore);
+    assert.equal(get('quickBuyFinalTotal').textContent, context.window.appStore.formatPrice(expected.totalCny));
+    await get('quickBuyForm').events.submit({ preventDefault() {} });
+    assert.equal(submitted.items[0].quantity, quantity);
+    assert.equal(submitted.discountCny, expected.savings); assert.equal(submitted.deliveryFeeCny, expected.deliveryFeeCny);
+    assert.equal(submitted.items[0].price * quantity - submitted.discountCny + submitted.deliveryFeeCny, expected.totalCny);
+    if (quantity > 1) assert.ok(submitted.notes.includes(`2-سى %50 ئېتىبار: -${context.window.appStore.formatPrice(expected.savings)}`));
+    else assert.doesNotMatch(submitted.notes, /2-سى %50/);
+  }
+  get('quickBuyQtyMinus').events.click(); assert.equal(get('quickBuyFinalTotal').textContent, '₺1350.00');
+});
+
+test('complete storefront script exposes pricing to the standalone quick-buy engine before app initialization', () => {
+  const nodes = new Map();
+  const document = { readyState: 'loading', addEventListener() {}, getElementById: id => nodes.get(id) || null };
+  const context = { document, navigator: {}, localStorage: { getItem: () => null }, window: { navigator: {}, matchMedia: () => ({ matches: false }), addEventListener() {}, location: { protocol: 'file:', hostname: '' }, appStore: { formatPrice: v => `₺${v}`, convertPrice: v => v, getFreeShippingThreshold: () => 1000 } } };
+  vm.runInNewContext(read('js/app.js'), context);
+  nodes.set('quickBuyFinalTotal', {});
+  vm.runInNewContext('currentQuickBuyProduct = { price: 540 }; currentQuickBuyQty = 2; updateQuickBuyTotal();', context);
+  assert.equal(nodes.get('quickBuyFinalTotal').textContent, '₺1015');
+});
+
+test('cart drawer renders per-item and subtotal savings then clears the indicator for an empty cart', () => {
+  const b = storefrontCards(cardProduct({ price: 540 })), context = b.context;
+  const doc = context.document;
+  for (const id of ['cartDrawerItems', 'cartSubtotalPrice', 'cartDeliveryPrice', 'cartDiscountPrice', 'cartTotalPrice']) doc.getElementById(id);
+  b.roots.get('cartSubtotalPrice').parentElement = { insertAdjacentElement(where, el) { b.roots.set(el.id, el); } };
+  doc.getElementById = id => b.roots.get(id) || null;
+  doc.querySelectorAll = () => [];
+  let data = { items: [{ product: cardProduct({ price: 540 }), quantity: 2, itemTotalFormatted: '₺810.00', secondItemSavingsCny: 270 }], count: 2, subtotalCny: 810, subtotalFormatted: '₺810.00', secondItemSavingsCny: 270, totalCny: 1015, deliveryFeeCny: 205, deliveryFeeFormatted: '₺205.00', threshold: 1000, convertedSubtotal: 810 };
+  context.appliedCoupon = null;
+  context.window.appStore.getCartDetailed = () => data;
+  context.window.appStore.getCurrencyInfo = () => ({ symbol: '₺' });
+  const source = read('js/app.js'), start = source.indexOf('  function updateCartUI('), end = start + 5 + /\n  function \w+\(/.exec(source.slice(start + 5)).index;
+  vm.runInNewContext(source.slice(start, end), context);
+  context.updateCartUI();
+  assert.equal(b.roots.get('cartSubtotalPrice').textContent, '₺810.00');
+  assert.equal(b.roots.get('cartTotalPrice').textContent, '₺1015.00');
+  assert.equal(b.roots.get('cartSecondItemSavings').hidden, false);
+  assert.match(b.roots.get('cartSecondItemSavings').textContent, /2-سى %50 ئېتىبار: -₺270.00/);
+  assert.match(b.roots.get('cartDrawerItems').children[0].innerHTML, /2-سى %50: -₺270.00/);
+  data = { ...data, items: [], count: 0, secondItemSavingsCny: 0 };
+  context.updateCartUI(); assert.equal(b.roots.get('cartSecondItemSavings').hidden, true); assert.equal(b.roots.get('cartSecondItemSavings').textContent, '');
+});
+
+test('new storefront surfaces preserve RTL, responsive grids, white photos and cache versions', () => {
+  const css = read('css/style.css');
+  assert.match(css, /\.qv-specs-grid\s*\{[^}]*repeat\(4,[^}]*direction:\s*rtl/);
+  assert.match(css, /@media\s*\(max-width:\s*600px\)[\s\S]*?\.qv-specs-grid\s*\{[^}]*repeat\(2,/);
+  assert.match(css, /\.qv-bundle-selector\s*\{[^}]*repeat\(2,[^}]*direction:\s*rtl/);
+  assert.match(css, /body.dark-mode \.qv-similar-thumb img\s*\{\s*background:\s*#ffffff;/);
+  assert.match(read('index.html'), /js\/store\.js\?v=20261206_v2/);
+  assert.match(read('seidiye.html'), /js\/store\.js\?v=20261206_v2/);
+});
 
 test('approved product review statistics handle missing arrays, invalid ratings and rounding without mutations', () => {
   const b = storefrontCards(cardProduct());
@@ -518,6 +731,98 @@ test('quick view detail modal retains complete metadata, exact stock, actions an
   assert.match(storefrontCards(cardProduct({ stock: 0 })).modal(), /ئامباردا يوق/);
   assert.doesNotMatch(html, /\uFFFD/);
   assert.match(read('index.html'), /<html[^>]*dir="rtl"/);
-  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v2/);
+  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v4/);
   assert.match(read('css/fonts.css'), /Noto Naskh Arabic/);
+});
+
+test('card unit labels translate legacy units, prefer Uyghur and remove only exact title measurements', () => {
+  const { unit } = storefrontCards(cardProduct());
+  assert.equal(unit({ unit: '500g Kavanoz' }), '500g شىشە');
+  assert.equal(unit({ unit: 'Cam Şişe (Gramlık)' }), 'ئەينەك شىشە (گراملىق)');
+  assert.equal(unit({ unit: 'CAM ŞİŞE' }), 'ئەينەك شىشە');
+  assert.equal(unit({ unit: 'Paketleme' }), 'Paketleme');
+  assert.equal(unit({ name: 'Product 250g', unit: '250g/L' }), '250g/L');
+  assert.equal(unit({ name: 'Product 250g', unit: '250g / L' }), '250g / L');
+  assert.equal(unit({ unit: 'Şişe Kutu Paket Adet' }), 'شىشە قۇتا ئورالما دانە');
+  assert.equal(unit({ name: 'كۆز ئاسراش مەجۈنى (250g)', unit: 'قۇتا (250g)' }), 'قۇتا');
+  assert.equal(unit({ name: 'مەھسۇلات (500ml)', unit: 'ئەينەك شىشە (500 ML)' }), 'ئەينەك شىشە');
+  assert.equal(unit({ name: 'مەھسۇلات (250 g)', unit: 'قۇتا 250g' }), 'قۇتا');
+  assert.equal(unit({ name: 'مەھسۇلات (1kg)', unit: 'ئورالما 1 KG' }), 'ئورالما');
+  assert.equal(unit({ name: 'مەھسۇلات (30 دانە)', unit: 'قۇتا (30دانە)' }), 'قۇتا');
+  for (const name of ['مەھسۇلات 1250g', 'مەھسۇلات 250kg', 'مەھسۇلات 250grams']) {
+    assert.equal(unit({ name, unit: 'قۇتا 250g' }), 'قۇتا 250g');
+  }
+  assert.equal(unit({ unit: 'قۇتا', translations: { ug: { unit: 'شىشە' }, unit: 'ئورالما' } }), 'شىشە');
+  assert.equal(unit({ translations: { unit: '  ئورالما   500g  ' } }), 'ئورالما 500g');
+  for (const product of [undefined, {}, { unit: 'custom' }, { unit: 123 }]) assert.equal(unit(product), '');
+  const product = { name: 'مەھسۇلات (250g)', unit: 'قۇتا (250g)' };
+  const before = JSON.stringify(product); unit(product); assert.equal(JSON.stringify(product), before);
+});
+
+test('product discounts round numeric prices and suppress invalid or small discounts', () => {
+  const { discount } = storefrontCards(cardProduct());
+  for (const [price, oldPrice, expected] of [
+    [280, 350, 20], [800, 980, 18], ['280', '350', 20], [99, 100, 0],
+    [95, 100, 5], [95.4, 100, 0], [280, undefined, 0], [280, 200, 0], [280, 280, 0],
+    [0, 350, 0], [-1, 350, 0], [NaN, 350, 0], [280, Infinity, 0], [280, 'bad', 0]
+  ]) assert.equal(discount(price, oldPrice), expected);
+});
+
+test('storefront cards separate clean units below titles and render price-only rows with discount pills', () => {
+  const product = cardProduct({ name: 'مەھسۇلات (250g)', unit: 'قۇتا (250g)', price: 280, oldPrice: 350 });
+  const html = storefrontCards(product).card();
+  assert.match(html, /<h3 class="product-title"[^>]*>مەھسۇلات \(250g\)<\/h3>\s*<div class="product-unit-line">قۇتا<\/div>/);
+  const pricing = html.match(/<div class="product-pricing">([\s\S]*?)<\/div>/)[1];
+  assert.match(pricing, /<span class="current-price">₺280\.00<\/span>/);
+  assert.match(pricing, /<span class="original-price">₺350\.00<\/span>/);
+  assert.match(pricing, /<span class="product-discount-pill number-latin">-20%<\/span>/);
+  assert.doesNotMatch(pricing.replace(/<[^>]*>/g, ''), /\/|قۇتا|250g/);
+  assert.doesNotMatch(pricing, /unit-text|<small/);
+  assert.match(storefrontCards(cardProduct({ unit: '' })).card(), /<div class="product-unit-line"><\/div>/);
+  assert.match(storefrontCards(cardProduct({ unit: '<شىشە>' })).card(), /&lt;شىشە&gt;/);
+  assert.match(storefrontCards(product).shelf(), /class="shelf-card-pricing">[\s\S]*?class="product-discount-pill number-latin">-20%/);
+  for (const oldPrice of [undefined, 200, 280, 282]) {
+    const cards = storefrontCards({ ...product, oldPrice });
+    assert.doesNotMatch(cards.card(), /product-discount-pill/);
+    assert.doesNotMatch(cards.shelf(), /product-discount-pill/);
+  }
+});
+
+test('bottom navigation uses equal spacing and matching icon rows to align all labels', () => {
+  const css = read('css/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = selector => {
+    const block = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(match => match[1].trim() === selector);
+    assert.ok(block, selector);
+    return block[2];
+  };
+  assert.match(rule('.store-bottom-nav-container'), /align-items:\s*flex-end\s*;/);
+  assert.match(rule('.store-bottom-nav-container'), /display:\s*flex\s*;/);
+  assert.match(rule('html[dir="ltr"] .store-bottom-nav-container'), /flex-direction:\s*row-reverse\s*;/);
+  const item = rule('.bottom-nav-item');
+  for (const declaration of [/justify-content:\s*flex-end\s*;/, /flex:\s*1 1 0\s*;/, /min-width:\s*0\s*;/, /max-width:\s*150px\s*;/, /padding:\s*0\.35rem 0\.5rem 0\.25rem\s*;/]) assert.match(item, declaration);
+  assert.match(rule('.bottom-nav-cart'), /margin-top:\s*0\s*;/);
+  for (const selector of ['.bottom-nav-icon-wrap', '.bottom-nav-cart-badge-wrap']) assert.match(rule(selector), /height:\s*32px\s*;/);
+  const cartRow = rule('.bottom-nav-cart-badge-wrap');
+  for (const declaration of [/display:\s*flex\s*;/, /align-items:\s*flex-end\s*;/, /justify-content:\s*center\s*;/, /overflow:\s*visible\s*;/]) assert.match(cartRow, declaration);
+  const circle = rule('.bottom-nav-cart-circle');
+  for (const declaration of [/width:\s*48px\s*;/, /height:\s*48px\s*;/, /flex-shrink:\s*0\s*;/]) assert.match(circle, declaration);
+  assert.match(rule('.bottom-nav-text'), /line-height:\s*1\.3\s*;/);
+  for (const selector of ['.bottom-nav-text', '.bottom-nav-cart .bottom-nav-text']) assert.match(rule(selector), /margin-top:\s*4px\s*;/);
+});
+
+test('product photo surfaces stay pure white in light and dark themes with inherited RTL typography', () => {
+  const css = read('css/style.css');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const selectors = ['.product-card-thumb', '.product-card-thumb img', '.shelf-card-thumb-wrap', '.shelf-card-img', '.quick-view-media'];
+  for (const selector of selectors) {
+    for (const prefix of ['', 'body.dark-mode ']) {
+      const matches = rules.filter(rule => rule[1].trim().split(/,\s*/).includes(prefix + selector));
+      assert.ok(matches.some(rule => /background(?:-color)?:\s*#ffffff\s*;/i.test(rule[2])), prefix + selector);
+      assert.ok(matches.every(rule => !/background(?:-color)?:\s*(?!#ffffff\b)[^;\s][^;]*;/i.test(rule[2])), prefix + selector);
+    }
+  }
+  assert.match(css, /\.product-unit-line\s*\{[^}]*min-height:\s*1\.15rem/);
+  assert.match(css, /\.product-discount-pill\s*\{[^}]*direction:\s*ltr;[^}]*unicode-bidi:\s*isolate;/);
+  assert.match(read('index.html'), /css\/style\.css\?v=20261206_v2/);
+  assert.match(read('AGENTS.md'), /بارلىق مەھسۇلات سۈرەتلىرىنىڭ تەگلىكى بىردەك ساپ ئاق \(`#FFFFFF`\) بولىدۇ\./);
 });

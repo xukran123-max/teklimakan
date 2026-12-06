@@ -7,6 +7,120 @@ const vm = require('node:vm');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 
+function promoStoreHarness(products, cart, wholeLira = false) {
+  const source = read('js/store.js');
+  const saved = new Map(), alerts = [], messages = [];
+  const context = { window: { location: { pathname: '/' } }, document: { getElementById: () => null }, CURRENCY_RATES: { TRY: { rate: 1 } }, console, localStorage: { setItem: (k, v) => saved.set(k, v), getItem: k => saved.get(k) || null }, STORAGE_KEYS: { PRODUCTS: 'products', ORDERS: 'orders' } };
+  const methods = ['formatPrice', 'calculateSecondItemPromo', 'getCartDetailed', 'createOrder', 'addAdminManualOrder'].map(name => {
+    const start = source.indexOf(`  ${name}(`), match = /\n  \w+\(/.exec(source.slice(start + 5));
+    assert.ok(start > 0 && match, name);
+    return source.slice(start, start + 5 + match.index);
+  }).join('\n');
+  const store = vm.runInNewContext(`new (class {${methods}})()`, context);
+  Object.assign(store, {
+    getProducts: () => products, getCart: () => cart, getLocalizedProduct: p => p,
+    ...(wholeLira ? {} : { formatPrice: value => `₺${Number(value).toFixed(2)}` }),
+    currentCurrency: 'TRY', convertPrice: v => v,
+    getFreeShippingThreshold: () => 1000, getOrders: () => [], getSettings: () => ({}),
+    saveUserEdit() {}, notifyDataChange() {}, clearCart() {}, addCustomerInboxNotification() {},
+    sendTelegramAlert: value => alerts.push(value), sendWhatsAppCustomerMessage: (...args) => messages.push(args)
+  });
+  return { store, saved, alerts, messages };
+}
+
+test('StoreManager second-item pricing covers pairs, odd quantities, normalization and whole-Lira savings', () => {
+  const { store } = promoStoreHarness([], []);
+  for (const [qty, gross, savings, net, discountedUnits] of [[0, 0, 0, 0, 0], [1, 540, 0, 540, 0], [2, 1080, 270, 810, 1], [3, 1620, 270, 1350, 1], [4, 2160, 540, 1620, 2]]) {
+    assert.deepEqual(plain(store.calculateSecondItemPromo(540, qty)), { gross, savings, net, discountedUnits });
+  }
+  assert.equal(store.calculateSecondItemPromo('540', '2.9').net, 810);
+  assert.equal(store.calculateSecondItemPromo(19.99, 2).net, 29.98);
+  assert.deepEqual(plain(store.calculateSecondItemPromo(101, 2)), { gross: 202, savings: 51, net: 151, discountedUnits: 1 });
+  for (const args of [[-1, 2], [0, 2], ['bad', 2], [540, -1], [540, 'bad']]) assert.deepEqual(plain(store.calculateSecondItemPromo(...args)), { gross: 0, savings: 0, net: 0, discountedUnits: 0 });
+});
+
+test('cart applies promotion separately to identical items and uses net prices for shipping', () => {
+  const products = [{ id: 'a', price: 540 }, { id: 'b', price: 100 }];
+  const { store } = promoStoreHarness(products, [{ productId: 'a', quantity: 2 }, { productId: 'b', quantity: 3 }]);
+  const result = store.getCartDetailed();
+  assert.equal(result.grossSubtotalCny, 1380); assert.equal(result.secondItemSavingsCny, 320);
+  assert.equal(result.subtotalCny, 1060); assert.equal(result.totalCny, 1060); assert.equal(result.deliveryFeeCny, 0);
+  assert.equal(result.secondItemSavingsFormatted, '₺320.00');
+  assert.equal(result.items[0].itemGrossTotalCny, 1080); assert.equal(result.items[0].secondItemSavingsCny, 270);
+  assert.equal(result.items[0].itemTotalCny, 810); assert.equal(result.items[0].itemTotalFormatted, '₺810.00');
+  const below = promoStoreHarness(products, [{ productId: 'a', quantity: 2 }]).store.getCartDetailed();
+  assert.equal(below.subtotalCny, 810); assert.equal(below.deliveryFeeCny, 205); assert.equal(below.totalCny, 1015);
+  const singles = promoStoreHarness(products, [{ productId: 'a', quantity: 1 }, { productId: 'b', quantity: 1 }]).store.getCartDetailed();
+  assert.equal(singles.secondItemSavingsCny, 0); assert.equal(singles.subtotalCny, 640);
+});
+
+test('customer orders preserve notes, record automatic savings and apply coupons after promotion', () => {
+  for (const quantity of [1, 2, 3, 4]) {
+    const h = promoStoreHarness([{ id: 'a', name: 'مەھسۇلات', price: 540, stock: 50, sales: 0 }], [{ productId: 'a', quantity }]);
+    const cart = h.store.getCartDetailed();
+    const result = h.store.createOrder({ name: 'خېرىدار' }, 'بانكا', 'خېرىدار ئەسكەرتىشى', 10);
+    assert.equal(result.success, true); assert.equal(result.order.subtotalCny, cart.subtotalCny);
+    assert.equal(result.order.totalCny, cart.totalCny - 10); assert.match(result.order.notes, /خېرىدار ئەسكەرتىشى/);
+    if (quantity >= 2) {
+      assert.ok(result.order.notes.includes(`🔥 2-سى %50 ئېتىبار: -${cart.secondItemSavingsFormatted}`));
+      assert.ok(h.alerts.some(alert => alert.message.includes('2-سى %50 ئېتىبار')));
+    } else assert.doesNotMatch(result.order.notes, /2-سى %50/);
+    assert.equal(JSON.parse(h.saved.get('orders'))[0].totalCny, result.order.totalCny);
+    const manual = h.store.addAdminManualOrder({ customer: { name: 'خېرىدار' }, items: [{ id: 'a', price: 540, quantity }], discountCny: cart.secondItemSavingsCny, deliveryFeeCny: cart.deliveryFeeCny, deductStock: false });
+    assert.equal(manual.order.totalCny, cart.totalCny);
+  }
+});
+
+test('manual order cent rounding matches quick buy preview and persisted totals', () => {
+  const { store, saved } = promoStoreHarness([{ id: 'a', price: 100.6, stock: 10 }], []);
+  const source = read('js/app.js');
+  const start = source.indexOf('  function secondItemPromoTotals(');
+  const end = source.indexOf('\nfunction initTeklimakanApp(', start);
+  assert.ok(start >= 0 && end > start);
+  const preview = vm.runInNewContext(source.slice(start, end) + '\nquickBuyPricing(100.6, 3, store)', { store });
+  assert.equal(preview.savings, 50);
+  assert.equal(preview.deliveryFeeCny, 65);
+  assert.equal(preview.totalCny, 316.8);
+  const result = store.addAdminManualOrder({
+    customer: { name: 'خېرىدار' }, items: [{ id: 'a', price: 100.6, quantity: 3 }],
+    discountCny: 50, deliveryFeeCny: 65, deductStock: false
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.order.subtotalCny, 301.8);
+  assert.equal(result.order.totalCny, 316.8);
+  assert.equal(result.order.totalCny, preview.totalCny);
+  assert.equal(Math.round(result.order.totalCny), 317);
+  assert.equal(JSON.parse(saved.get('orders'))[0].totalCny, 316.8);
+});
+
+test('odd TRY price displays the exact saved whole-Lira total for cart and quick buy', () => {
+  const { store, saved } = promoStoreHarness([{ id: 'a', price: 101, stock: 10 }], [{ productId: 'a', quantity: 2 }], true);
+  const source = read('js/app.js');
+  const start = source.indexOf('  function secondItemPromoTotals(');
+  const end = source.indexOf('\nfunction initTeklimakanApp(', start);
+  assert.ok(start >= 0 && end > start);
+  const preview = vm.runInNewContext(source.slice(start, end) + '\nquickBuyPricing(101, 2, store)', { store });
+  assert.deepEqual(plain(preview), { gross: 202, savings: 51, net: 151, discountedUnits: 1, deliveryFeeCny: 40, totalCny: 191 });
+  const cart = store.getCartDetailed();
+  assert.equal(cart.subtotalCny, preview.net);
+  assert.equal(cart.secondItemSavingsCny, preview.savings);
+  assert.equal(cart.deliveryFeeCny, preview.deliveryFeeCny);
+  assert.equal(cart.totalCny, preview.totalCny);
+  const displayedTotal = store.formatPrice(preview.totalCny);
+  assert.equal(displayedTotal, '191 ₺');
+  assert.equal(cart.totalFormatted, displayedTotal);
+  const customer = store.createOrder({ name: 'خېرىدار' }, 'بانكا', '', 0);
+  assert.equal(customer.success, true);
+  assert.equal(JSON.parse(saved.get('orders'))[0].totalCny, 191);
+  const manual = store.addAdminManualOrder({ customer: { name: 'خېرىدار' }, items: [{ id: 'a', price: 101, quantity: 2 }], discountCny: preview.savings, deliveryFeeCny: preview.deliveryFeeCny, deductStock: false });
+  assert.equal(manual.success, true);
+  for (const order of [customer.order, manual.order, JSON.parse(saved.get('orders'))[0]]) {
+    assert.equal(order.totalCny, 191);
+    assert.equal(Number(displayedTotal.replace(' ₺', '')), order.totalCny);
+    assert.equal(order.totalFormatted, displayedTotal);
+  }
+});
+
 test('translation merge keeps ug_reviews authoritative on the server', () => {
   const { mergeProductTranslations } = require('../js/supabase.js');
   for (const value of [[], [{ id: 'REV-test', status: 'approved' }], null]) {

@@ -8175,23 +8175,41 @@ class StoreManager {
     this.notifyDataChange('cart');
   }
 
+  calculateSecondItemPromo(unitPrice, quantity) {
+    const price = Number(unitPrice) || 0;
+    const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+    if (price <= 0 || qty <= 0) return { gross: 0, savings: 0, net: 0, discountedUnits: 0 };
+    const discountedUnits = Math.floor(qty / 2);
+    const gross = Math.round(price * qty * 100) / 100;
+    const savings = Math.round(discountedUnits * price * 0.5);
+    const net = Math.max(0, Math.round((gross - savings) * 100) / 100);
+    return { gross, savings, net, discountedUnits };
+  }
+
   getCartDetailed(lang = 'ug') {
     const cart = this.getCart();
     const products = this.getProducts();
     let items = [];
     let subtotalCny = 0;
+    let grossSubtotalCny = 0;
+    let secondItemSavingsCny = 0;
 
     cart.forEach(cartItem => {
       const rawProd = products.find(prod => prod.id === cartItem.productId);
       if (rawProd) {
         const p = this.getLocalizedProduct(rawProd, lang);
-        const itemTotalCny = p.price * cartItem.quantity;
-        subtotalCny += itemTotalCny;
+        const { gross, savings, net, discountedUnits } = this.calculateSecondItemPromo(p.price, cartItem.quantity);
+        grossSubtotalCny = Math.round((grossSubtotalCny + gross) * 100) / 100;
+        secondItemSavingsCny = Math.round((secondItemSavingsCny + savings) * 100) / 100;
+        subtotalCny = Math.round((subtotalCny + net) * 100) / 100;
         items.push({
           product: p,
           quantity: cartItem.quantity,
-          itemTotalCny,
-          itemTotalFormatted: this.formatPrice(itemTotalCny)
+          itemGrossTotalCny: gross,
+          secondItemSavingsCny: savings,
+          discountedUnits,
+          itemTotalCny: net,
+          itemTotalFormatted: this.formatPrice(net)
         });
       }
     });
@@ -8208,6 +8226,9 @@ class StoreManager {
 
     return {
       items,
+      grossSubtotalCny,
+      secondItemSavingsCny,
+      secondItemSavingsFormatted: this.formatPrice(secondItemSavingsCny),
       subtotalCny,
       subtotalFormatted: this.formatPrice(subtotalCny),
       deliveryFeeCny,
@@ -8331,6 +8352,11 @@ class StoreManager {
       });
       const giftNoteText = `🎁 ئىنىستىگېرام سوۋغىتى: ${instaUsername}`;
       notes = notes ? `${notes} | ${giftNoteText}` : giftNoteText;
+    }
+
+    if (cartData.secondItemSavingsCny > 0) {
+      const promoNote = `🔥 2-سى %50 ئېتىبار: -${this.formatPrice(cartData.secondItemSavingsCny)}`;
+      notes = notes ? `${notes} | ${promoNote}` : promoNote;
     }
 
     const rawDisc = Number(couponDiscountCny);
@@ -8838,10 +8864,10 @@ class StoreManager {
       };
     });
 
-    const subtotal = items.reduce((s, it) => s + (it.price * it.quantity), 0);
+    const subtotal = Math.round(items.reduce((s, it) => s + (it.price * it.quantity), 0) * 100) / 100;
     const deliveryFee = Math.max(0, Number(orderData.deliveryFeeCny) || 0);
     const discount = Math.max(0, Number(orderData.discountCny) || 0);
-    const total = Math.max(0, subtotal + deliveryFee - discount);
+    const total = Math.max(0, Math.round((subtotal - discount + deliveryFee) * 100) / 100);
 
     const newOrder = {
       id: orderId,

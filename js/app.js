@@ -1503,7 +1503,6 @@ function initTeklimakanApp() {
     const formattedPrice = store.formatPrice(product.price);
     const formattedOldPrice = product.oldPrice ? store.formatPrice(product.oldPrice) : null;
     const cardUnit = escapeStorefrontHtml(formatCardUnitLabel(product));
-    const discountPct = productDiscountPercent(product.price, product.oldPrice);
     const isWish = store.isInWishlist(product.id);
 
     card.innerHTML = `
@@ -1529,8 +1528,6 @@ function initTeklimakanApp() {
         <div class="product-pricing">
           <span class="current-price">${escapeStorefrontHtml(formattedPrice)}</span>
           ${formattedOldPrice ? `<span class="original-price">${escapeStorefrontHtml(formattedOldPrice)}</span>` : ''}
-          ${discountPct > 0 ? `<span class="product-discount-pill number-latin">-${discountPct}%</span>` : ''}
-          ${Number(product.stock) >= 2 && Number(product.price) > 0 ? '<span class="promo-second-pill">2-سى %50</span>' : ''}
         </div>
 
         <div class="product-card-actions">
@@ -1587,7 +1584,6 @@ function initTeklimakanApp() {
       const isWish = window.appStore.isInWishlist(product.id);
       const formattedPrice = window.appStore.formatPrice(product.price);
       const formattedOldPrice = product.oldPrice ? window.appStore.formatPrice(product.oldPrice) : null;
-      const discountPct = productDiscountPercent(product.price, product.oldPrice);
       const approvedStats = approvedProductReviewStats(product);
 
       // Strip badge:
@@ -1642,7 +1638,6 @@ function initTeklimakanApp() {
             <div class="shelf-card-pricing">
               <span class="shelf-card-price number-latin">${formattedPrice}</span>
               ${formattedOldPrice ? `<span class="shelf-card-old-price number-latin">${formattedOldPrice}</span>` : ''}
-              ${discountPct > 0 ? `<span class="product-discount-pill number-latin">-${discountPct}%</span>` : ''}
             </div>
 
             <div class="shelf-card-actions">

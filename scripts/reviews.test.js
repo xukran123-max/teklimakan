@@ -552,9 +552,14 @@ test('similar products canonicalize localized and raw categories on both sides',
   assert.ok(html.indexOf('data-id="raw"') < html.indexOf('data-id="other0"'));
 });
 
-test('promotion pills require two available units and a positive price', () => {
+test('front and shelf cards omit promotion and discount pills while quick view bundles require two available units and a positive price', () => {
   for (const [stock, price, expected] of [[0, 540, false], [1, 540, false], [2, 540, true], ['3', '540', true], [2, 0, false]]) {
-    assert.equal(storefrontCards(cardProduct({ stock, price })).card().includes('promo-second-pill'), expected);
+    const renderers = storefrontCards(cardProduct({ stock, price }));
+    assert.doesNotMatch(renderers.card(), /promo-second-pill|product-discount-pill|2-سى %50|-20%/);
+    assert.doesNotMatch(renderers.shelf(), /promo-second-pill|product-discount-pill|2-سى %50|-20%/);
+    const modal = renderers.modal();
+    assert.equal(modal.includes('qv-bundle-selector'), expected);
+    assert.equal(modal.includes('2-سى %50 ئېتىبارلىق'), expected);
   }
 });
 
@@ -731,7 +736,7 @@ test('quick view detail modal retains complete metadata, exact stock, actions an
   assert.match(storefrontCards(cardProduct({ stock: 0 })).modal(), /ئامباردا يوق/);
   assert.doesNotMatch(html, /\uFFFD/);
   assert.match(read('index.html'), /<html[^>]*dir="rtl"/);
-  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v4/);
+  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v5/);
   assert.match(read('css/fonts.css'), /Noto Naskh Arabic/);
 });
 
@@ -768,23 +773,35 @@ test('product discounts round numeric prices and suppress invalid or small disco
   ]) assert.equal(discount(price, oldPrice), expected);
 });
 
-test('storefront cards separate clean units below titles and render price-only rows with discount pills', () => {
+test('storefront cards separate clean units below titles and render only current and optional old prices without pills', () => {
   const product = cardProduct({ name: 'مەھسۇلات (250g)', unit: 'قۇتا (250g)', price: 280, oldPrice: 350 });
   const html = storefrontCards(product).card();
   assert.match(html, /<h3 class="product-title"[^>]*>مەھسۇلات \(250g\)<\/h3>\s*<div class="product-unit-line">قۇتا<\/div>/);
   const pricing = html.match(/<div class="product-pricing">([\s\S]*?)<\/div>/)[1];
   assert.match(pricing, /<span class="current-price">₺280\.00<\/span>/);
   assert.match(pricing, /<span class="original-price">₺350\.00<\/span>/);
-  assert.match(pricing, /<span class="product-discount-pill number-latin">-20%<\/span>/);
+  assert.doesNotMatch(html, /promo-second-pill|product-discount-pill|-20%/);
+  assert.equal(pricing.replace(/<[^>]*>/g, '').trim().replace(/\s+/g, ' '), '₺280.00 ₺350.00');
   assert.doesNotMatch(pricing.replace(/<[^>]*>/g, ''), /\/|قۇتا|250g/);
   assert.doesNotMatch(pricing, /unit-text|<small/);
   assert.match(storefrontCards(cardProduct({ unit: '' })).card(), /<div class="product-unit-line"><\/div>/);
   assert.match(storefrontCards(cardProduct({ unit: '<شىشە>' })).card(), /&lt;شىشە&gt;/);
-  assert.match(storefrontCards(product).shelf(), /class="shelf-card-pricing">[\s\S]*?class="product-discount-pill number-latin">-20%/);
-  for (const oldPrice of [undefined, 200, 280, 282]) {
+  const shelf = storefrontCards(product).shelf();
+  const shelfPricing = shelf.match(/<div class="shelf-card-pricing">([\s\S]*?)<\/div>/)[1];
+  assert.match(shelfPricing, /<span class="shelf-card-price number-latin">₺280\.00<\/span>/);
+  assert.match(shelfPricing, /<span class="shelf-card-old-price number-latin">₺350\.00<\/span>/);
+  assert.equal(shelfPricing.replace(/<[^>]*>/g, '').trim().replace(/\s+/g, ' '), '₺280.00 ₺350.00');
+  assert.doesNotMatch(shelf, /promo-second-pill|product-discount-pill|-20%/);
+  for (const oldPrice of [undefined, 200, 280, 282, 350]) {
     const cards = storefrontCards({ ...product, oldPrice });
-    assert.doesNotMatch(cards.card(), /product-discount-pill/);
-    assert.doesNotMatch(cards.shelf(), /product-discount-pill/);
+    const card = cards.card();
+    const shelfCard = cards.shelf();
+    assert.doesNotMatch(card, /promo-second-pill|product-discount-pill|-20%/);
+    assert.doesNotMatch(shelfCard, /promo-second-pill|product-discount-pill|-20%/);
+    assert.match(card, /class="current-price"/);
+    assert.match(shelfCard, /class="shelf-card-price number-latin"/);
+    assert.equal(card.includes('class="original-price"'), Boolean(oldPrice));
+    assert.equal(shelfCard.includes('class="shelf-card-old-price number-latin"'), Boolean(oldPrice));
   }
 });
 

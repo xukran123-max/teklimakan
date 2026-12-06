@@ -22,7 +22,7 @@
   
   <!-- ئۇيغۇرچە فونىت ۋە ئارقا بەت كۆرۈنۈش ئۇسلۇبى -->
   <link rel="stylesheet" href="css/fonts.css?v=20260926_v80">
-  <link rel="stylesheet" href="css/style.css?v=20260930_v157">
+  <link rel="stylesheet" href="css/style.css?v=20261206_v3">
   <link rel="stylesheet" href="css/admin.css?v=20261001_v100">
 </head>
 <body>
@@ -2184,7 +2184,7 @@
                 </div>
                 <div class="form-group" style="margin: 0;">
                   <label class="form-label" style="font-weight: 700;">كۈندىلىك ئېتىبار نىسبىتى (%):</label>
-                  <input type="number" id="retentionFlashDiscount" class="form-control number-latin" min="5" max="80" placeholder="مەسىلەن: 20">
+                  <input type="number" id="retentionFlashDiscount" class="form-control number-latin" min="1" max="80" placeholder="مەسىلەن: 20">
                 </div>
               </div>
 
@@ -2207,6 +2207,12 @@
                 <div id="flashManualProductsList" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.75rem;">
                   <!-- Checkbox product items rendered dynamically -->
                 </div>
+              </div>
+
+              <div dir="rtl" style="margin-top: 1rem; line-height: 1.8;">
+                <h5 style="margin: 0 0 0.5rem; font-size: 1rem;">بۈگۈن ۋە ئەتە قايسى مەھسۇلاتلار چىقىدۇ؟</h5>
+                <small id="flashSalePreviewManualNote" hidden style="color: #64748b;">قولدا تاللانغان — ھەر كۈنى ئوخشاش</small>
+                <div id="flashSalePreview" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0.75rem;"></div>
               </div>
 
             </div>
@@ -5781,13 +5787,13 @@
   <script src="js/supabase.js.v2.min.js?v=20261004_v180"></script>
   <script src="js/supabase.js?v=20261206_v3"></script>
   <script src="js/i18n.js?v=20261004_v180"></script>
-  <script src="js/store.js?v=20261206_v2"></script>
+  <script src="js/store.js?v=20261206_v5"></script>
   <script src="js/telegram-notifier.js?v=20261020_v1"></script>
   <script src="js/whatsapp-broadcaster.js?v=20261024_v1"></script>
   <script src="js/push-manager.js?v=20261004_v180"></script>
   <script src="js/cargo-bridge.js?v=20261026_v1"></script>
     <script src="js/turkey-locations.js?v=20261026_v1"></script>
-  <script src="js/admin.js?v=20261206_v1"></script>
+  <script src="js/admin.js?v=20261206_v3"></script>
   <script src="js/admin-push.js?v=20261129_v1"></script>
   <script src="js/admin-social.js?v=20261206_v2"></script>
 

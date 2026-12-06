@@ -10438,6 +10438,65 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     renderFlashManualProductsList(flash.productIds || []);
+    renderFlashSalePreview();
+  }
+
+  function renderFlashSalePreview() {
+    const container = document.getElementById('flashSalePreview');
+    if (!container || !window.appStore) return;
+    const saved = window.appStore.getCustomerRetentionSettings().flashSale || {};
+    const manualMode = document.getElementById('flashModeManual')?.checked ??
+      (Array.isArray(saved.productIds) && saved.productIds.length > 0);
+    const checkboxes = document.querySelectorAll('.flash-prod-checkbox');
+    const productIds = manualMode
+      ? (checkboxes.length ? Array.from(checkboxes).filter(cb => cb.checked).map(cb => cb.value) : saved.productIds || [])
+      : [];
+    const preview = window.appStore.getFlashSalePreview('ug', new Date(), {
+      enabled: true,
+      productIds,
+      discountPercentage: document.getElementById('retentionFlashDiscount')?.value
+    });
+    const note = document.getElementById('flashSalePreviewManualNote');
+    if (note) {
+      note.hidden = !(manualMode || preview.manualConfigured);
+      note.textContent = preview.manual
+        ? 'قولدا تاللانغان — ھەر كۈنى ئوخشاش'
+        : 'قولدا تاللانغان مەھسۇلات يوق — ئاپتوماتىك نۆۋەتلىشىش كۆرسىتىلدى';
+    }
+    for (const key of ['today', 'tomorrow']) {
+      const section = document.createElement('section');
+      section.style.cssText = 'min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:0.75rem;';
+      const heading = document.createElement('h6');
+      heading.style.cssText = 'margin:0 0 0.5rem;font-size:0.9rem;';
+      heading.textContent = key === 'today' ? 'بۈگۈن ' : 'ئەتە ';
+      const date = document.createElement('bdi');
+      date.dir = 'ltr';
+      date.textContent = preview[key].dateKey;
+      heading.append(date);
+      section.append(heading);
+      const list = document.createElement('ul');
+      list.style.cssText = 'list-style:none;margin:0;padding:0;font-size:0.85rem;line-height:1.8;';
+      for (const product of preview[key].products) {
+        const row = document.createElement('li');
+        row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:baseline;gap:0.5rem;padding:0.2rem 0;';
+        const name = document.createElement('span');
+        name.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
+        name.textContent = product.name;
+        const original = document.createElement('del');
+        original.dir = 'ltr';
+        original.style.color = '#64748b';
+        original.textContent = window.appStore.formatPrice(product.originalPrice);
+        const price = document.createElement('strong');
+        price.dir = 'ltr';
+        price.textContent = window.appStore.formatPrice(product.price);
+        row.append(name, original, price);
+        list.append(row);
+      }
+      if (!preview[key].products.length) list.textContent = 'كۆرسىتىدىغان مەھسۇلات يوق.';
+      section.append(list);
+      if (key === 'today') container.replaceChildren(section);
+      else container.append(section);
+    }
   }
 
   function renderWheelSlicesTable() {
@@ -10546,6 +10605,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       manualWrap.style.display = 'none';
     }
+    renderFlashSalePreview();
   }
   window.toggleFlashManualMode = toggleFlashManualMode;
 
@@ -10642,6 +10702,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     window.appStore.saveCustomerRetentionSettings(newRetention);
+    renderFlashSalePreview();
     showAdminToast('✅ ئامەت چاقى ۋە ئالاھىدە ئېتىبارلىق مەھسۇلاتلار تەڭشەكلىرى تولۇق ساقلاندى!', 'success');
   }
   window.saveCustomerRetentionAdmin = saveCustomerRetentionAdmin;
@@ -10671,6 +10732,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const btnReset = document.getElementById('btnResetDefaultWheel');
     if (btnReset) btnReset.onclick = resetDefaultWheelAdmin;
+
+    const discount = document.getElementById('retentionFlashDiscount');
+    if (discount) {
+      discount.oninput = renderFlashSalePreview;
+      discount.onchange = renderFlashSalePreview;
+    }
+    const manualList = document.getElementById('flashManualProductsList');
+    if (manualList) manualList.onchange = renderFlashSalePreview;
 
     const modeAuto = document.getElementById('flashModeAuto');
     const modeManual = document.getElementById('flashModeManual');

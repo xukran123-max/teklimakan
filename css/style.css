@@ -7822,3 +7822,5 @@ body.dark-mode .qv-similar-thumb, body.dark-mode .qv-similar-thumb img { backgro
   .qv-bundle-card { font-size: .85rem; }
   .qv-similar-card { flex-basis: 150px; }
 }
+
+.qv-flash-pill { display: inline-flex; align-items: center; gap: 0.3rem; padding: 3px 9px; border-radius: 999px; background: #fff1e6; color: #9a3412; font-size: 0.78rem; line-height: 1.6; }

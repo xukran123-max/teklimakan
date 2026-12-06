@@ -39,8 +39,20 @@ function approvedProductReviewStats(product) {
     return { gross, savings, net, discountedUnits };
   }
 
-  function quickBuyPricing(unitPrice, quantity, store) {
-    const totals = secondItemPromoTotals(unitPrice, quantity);
+  function quickViewQuotePricing(unitPrice, quantity, isFlashSale) {
+    const price = Math.max(0, Number(unitPrice) || 0);
+    const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+    const gross = Math.round(price * qty * 100) / 100;
+    return isFlashSale ? { gross, savings: 0, net: gross, discountedUnits: 0 }
+      : secondItemPromoTotals(unitPrice, quantity);
+  }
+
+  function quickBuyPricing(unitPrice, quantity, store, options = {}) {
+    const price = Math.max(0, Number(unitPrice) || 0);
+    const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+    const gross = Math.round(price * qty * 100) / 100;
+    const totals = options.isFlashSale ? { gross, savings: 0, net: gross, discountedUnits: 0 }
+      : secondItemPromoTotals(unitPrice, quantity);
     const deliveryFeeCny = totals.net > 0 && store.convertPrice(totals.net) < store.getFreeShippingThreshold()
       ? Math.max(5, Math.round(totals.net * 0.25 / 5) * 5) : 0;
     return { ...totals, deliveryFeeCny, totalCny: Math.round((totals.net + deliveryFeeCny) * 100) / 100 };
@@ -2075,6 +2087,7 @@ function initTeklimakanApp() {
           <div style="font-size: 0.78rem; color: var(--text-muted);"><i class="fas fa-award"></i> ${i18n.getBrandName(item.product.brand) || 'تەكلىماكان تورى'}</div>
           <h4 class="cart-item-title">${escapeStorefrontHtml(item.product.name)}</h4>
           <div class="cart-item-price">${escapeStorefrontHtml(item.itemTotalFormatted)}${item.product.unit ? `<span style="font-size:0.75rem; color:var(--text-muted); font-weight:normal; margin-right:4px;"> (${escapeStorefrontHtml(item.quantity)} <bdi>${escapeStorefrontHtml(item.product.unit)}</bdi>)</span>` : ''}</div>
+          ${item.product.isFlashSale && item.flashSaleSavingsCny > 0 ? `<small class="promo-second-pill">⚡ كۈندىلىك <bdi dir="ltr">-${item.product.flashDiscountPercent}%</bdi> ئېتىبار: -${escapeStorefrontHtml(store.formatPrice(item.flashSaleSavingsCny))}</small>` : ''}
           ${item.secondItemSavingsCny > 0 ? `<small class="promo-second-pill">2-سى %50: -${escapeStorefrontHtml(store.formatPrice(item.secondItemSavingsCny))}</small>` : ''}
           <div class="cart-item-controls">
             <div class="qty-control-wrap">
@@ -2955,7 +2968,10 @@ function initTeklimakanApp() {
     const product = window.appStore.getProductById(cleanId, lang) ||
                     window.appStore.getProductById('PRD-' + cleanId, lang);
     if (!product) return;
-    updateProductJsonLd(product);
+    const flashInfo = (window.appStore && typeof window.appStore.getActiveFlashSaleForProduct === 'function')
+      ? window.appStore.getActiveFlashSaleForProduct(product.id, lang) : null;
+    const effectivePrice = flashInfo ? flashInfo.price : product.price;
+    updateProductJsonLd({ ...product, price: effectivePrice });
     // 🎯 Meta (Facebook & Instagram) Pixel: ViewContent
     try {
       if (typeof window.fbq === 'function') {
@@ -2963,7 +2979,8 @@ function initTeklimakanApp() {
           content_name: product.name,
           content_ids: [product.id],
           content_type: 'product',
-          value: Number(product.price || 0),
+          value: typeof window.appStore.convertPrice === 'function'
+            ? window.appStore.convertPrice(Number(effectivePrice || 0)) : Number(effectivePrice || 0),
           currency: (window.appStore && window.appStore.currentCurrency) || 'TRY'
         });
       }
@@ -2975,8 +2992,9 @@ function initTeklimakanApp() {
     if (!modal || !modalBody) return;
     modal.dataset.productId = product.id;
 
-    const formattedPrice = window.appStore.formatPrice(product.price);
-    const formattedOldPrice = product.oldPrice ? window.appStore.formatPrice(product.oldPrice) : null;
+    const formattedPrice = window.appStore.formatPrice(effectivePrice);
+    const oldPrice = flashInfo ? flashInfo.originalPrice : product.oldPrice;
+    const formattedOldPrice = oldPrice ? window.appStore.formatPrice(oldPrice) : null;
 
     const specs = extractProductSpecs(product, window.appI18n);
     const specsHtml = `<div class="qv-specs-grid" dir="rtl">${[
@@ -2984,7 +3002,7 @@ function initTeklimakanApp() {
       ['ئورالمىسى', specs.packaging], ['تۈرى', specs.category]
     ].map(([label, value]) => `<div class="qv-spec-box"><small>${label}</small><strong>${escapeStorefrontHtml(value)}</strong></div>`).join('')}</div>`;
     const promo = secondItemPromoTotals(product.price, 2);
-    const bundleHtml = Number(product.stock) >= 2 && Number(product.price) > 0 ? `
+    const bundleHtml = !flashInfo && Number(product.stock) >= 2 && Number(product.price) > 0 ? `
       <div class="qv-bundle-selector" dir="rtl" aria-label="مەھسۇلات سانىنى تاللاش">
         <button type="button" class="qv-bundle-card active" data-bundle-qty="1" aria-pressed="true"><span>1 دانە</span><strong>${escapeStorefrontHtml(formattedPrice)}</strong></button>
         <button type="button" class="qv-bundle-card" data-bundle-qty="2" aria-pressed="false"><span>🔥 2 دانە · 2-سى %50 ئېتىبارلىق</span><del>${escapeStorefrontHtml(window.appStore.formatPrice(promo.gross))}</del><strong>${escapeStorefrontHtml(window.appStore.formatPrice(promo.net))}</strong><span class="qv-bundle-saving">${escapeStorefrontHtml(window.appStore.formatPrice(promo.savings))} تېجىلىدۇ!</span></button>
@@ -3014,7 +3032,7 @@ function initTeklimakanApp() {
     if (lang === 'ug' && charityCfg && charityCfg.enabled !== false) {
       const charityUrl = /^https?:\/\//i.test(String(charityCfg.url || '')) ? charityCfg.url : 'https://www.seidiye.com/category/mihri/';
       const fundPct = Number(charityCfg.percentage) || 5;
-      const donationAmt = Math.round(Number(product.price || 0) * fundPct) / 100;
+      const donationAmt = Math.round(Number(effectivePrice || 0) * fundPct) / 100;
       const formattedDonation = window.appStore.formatPrice(donationAmt);
       charityBadgeHtml = `
         <a href="${escapeStorefrontHtml(charityUrl)}" target="_blank" rel="noopener noreferrer" class="quick-view-charity-badge" title="بۇ مەھسۇلاتتىن ئىئانە ئاتىلىدۇ">
@@ -3076,6 +3094,7 @@ function initTeklimakanApp() {
           <div style="display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.85rem; flex-wrap: wrap;">
             <span style="font-size: 1.65rem; font-weight: 900; color: var(--danger-color);">${escapeStorefrontHtml(formattedPrice)}${product.unit ? `<small style="font-size: 0.95rem; font-weight: normal; color: var(--text-muted); margin-right: 6px;"> / <bdi>${escapeStorefrontHtml(product.unit)}</bdi></small>` : ''}</span>
             ${formattedOldPrice ? `<span style="font-size: 1rem; color: var(--text-light); text-decoration: line-through;">${escapeStorefrontHtml(formattedOldPrice)}</span>` : ''}
+            ${flashInfo ? `<span class="qv-flash-pill" dir="rtl">⚡ بۈگۈنكى <bdi dir="ltr">-${flashInfo.flashDiscountPercent}%</bdi> ئالاھىدە ئېتىبار</span>` : ''}
           </div>
 
           ${bundleHtml}
@@ -3205,7 +3224,7 @@ function initTeklimakanApp() {
     if (instantWaBtn) {
       instantWaBtn.addEventListener('click', () => {
         const phone = '905551609999';
-        const formattedPrice = window.appStore.formatPrice(secondItemPromoTotals(product.price, currentQty).net);
+        const formattedPrice = window.appStore.formatPrice(quickViewQuotePricing(effectivePrice, currentQty, !!flashInfo).net);
         const lang = window.appI18n ? window.appI18n.getLang() : 'ug';
         const baseUrl = (window.location.origin && window.location.origin.startsWith('http')) ? window.location.origin.replace(/^https?:\/\/www\./i, 'https://') : 'https://teklimakan.com';
         const prodSlug = product.slug || (product.translations && product.translations.slug) || ((window.appStore && typeof window.appStore.transliterateToSlug === 'function') ? window.appStore.transliterateToSlug(product.name) : '');
@@ -3468,13 +3487,30 @@ function initTeklimakanApp() {
     const mEl = document.getElementById('flashMinutes');
     const sEl = document.getElementById('flashSeconds');
 
+    let lastDateKey = null;
     function update() {
       const now = new Date();
-      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
-      const diffMs = tomorrow - now;
-      if (diffMs <= 0) return;
-
-      const totalSec = Math.floor(diffMs / 1000);
+      const shifted = new Date(now.getTime() + 3 * 3600 * 1000);
+      const parts = window.appStore && typeof window.appStore.getIstanbulDateParts === 'function'
+        ? window.appStore.getIstanbulDateParts(now)
+        : { hours: shifted.getUTCHours(), minutes: shifted.getUTCMinutes(), seconds: shifted.getUTCSeconds(),
+            dateKey: shifted.toISOString().slice(0, 10) };
+      if (lastDateKey !== null && parts.dateKey !== lastDateKey) {
+        lastDateKey = parts.dateKey;
+        renderFlashProductsCards();
+        updateCartUI();
+        const quickViewModal = document.getElementById('quickViewModal');
+        if (quickViewModal?.classList.contains('active') && quickViewModal.dataset.productId) {
+          openQuickView(quickViewModal.dataset.productId);
+        }
+        const quickBuyModal = document.getElementById('quickBuyModal');
+        if (quickBuyModal?.classList.contains('active') && currentQuickBuyProduct) {
+          refreshQuickBuyProduct();
+          updateQuickBuyTotal();
+        }
+      }
+      lastDateKey = parts.dateKey;
+      const totalSec = 86400 - (parts.hours * 3600 + parts.minutes * 60 + parts.seconds);
       const hours = Math.floor(totalSec / 3600);
       const minutes = Math.floor((totalSec % 3600) / 60);
       const seconds = totalSec % 60;
@@ -10887,12 +10923,12 @@ ${text}
     const flash = retention.flashSale || {};
     const prods = window.appStore.getCustomerDailyFlashSaleProducts(lang);
     if (!prods || prods.length === 0) {
-      const emptyText = lang === 'tr' ? 'Bugün için indirimli ürün bulunamadı.' : (lang === 'en' ? 'No flash sale items available today.' : 'ھازىرچە ئالاھىدە ئېتىبارلىق تاۋار تۈگىدى.');
+      const emptyText = 'ھازىرچە ئالاھىدە ئېتىبارلىق تاۋار تۈگىدى.';
       container.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; color: #94a3b8; padding: 1.5rem; font-size: 0.9rem;">${emptyText}</div>`;
       return false;
     }
 
-    const addToCartText = (i18n && typeof i18n.t === 'function' && i18n.t('addToCart')) || (lang === 'tr' ? 'Sepete Ekle' : (lang === 'en' ? 'Add to Cart' : 'سېۋەتكە سېلىش'));
+    const addToCartText = 'سېۋەتكە سېلىش';
 
     container.innerHTML = prods.map(p => {
       const origPrice = p.originalPrice || p.price;
@@ -10900,17 +10936,17 @@ ${text}
       const discPct = p.flashDiscountPercent || flash.discountPercentage || 20;
 
       return `
-        <div class="flash-sale-product-card" data-product-id="${p.id}">
-          <span class="flash-sale-badge-corner">-%${discPct}</span>
-          <div class="flash-sale-card-img-wrap" onclick="openQuickView('${p.id}')">
-            <img src="${p.image || 'images/default_product.jpg'}" alt="${p.name}" loading="lazy">
+        <div class="flash-sale-product-card" data-product-id="${escapeStorefrontHtml(p.id)}">
+          <span class="flash-sale-badge-corner" dir="ltr">-${discPct}%</span>
+          <div class="flash-sale-card-img-wrap" data-id="${escapeStorefrontHtml(p.id)}" onclick="openQuickView(this.dataset.id)">
+            <img src="${escapeStorefrontHtml(storefrontImageUrl(p.image))}" alt="${escapeStorefrontHtml(p.name)}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
           </div>
-          <h4 class="flash-sale-card-title" onclick="openQuickView('${p.id}')" title="${p.name}">${p.name}</h4>
+          <h4 class="flash-sale-card-title" data-id="${escapeStorefrontHtml(p.id)}" onclick="openQuickView(this.dataset.id)" title="${escapeStorefrontHtml(p.name)}">${escapeStorefrontHtml(p.name)}</h4>
           <div class="flash-sale-card-prices">
-            <span class="flash-sale-price-current">${window.appStore.formatPrice(flashPrice)}</span>
-            <span class="flash-sale-price-old">${window.appStore.formatPrice(origPrice)}</span>
+            <span class="flash-sale-price-current">${escapeStorefrontHtml(window.appStore.formatPrice(flashPrice))}</span>
+            <span class="flash-sale-price-old">${escapeStorefrontHtml(window.appStore.formatPrice(origPrice))}</span>
           </div>
-          <button type="button" class="flash-sale-btn-add" onclick="handleFlashAddToCart('${p.id}')">
+          <button type="button" class="flash-sale-btn-add" data-id="${escapeStorefrontHtml(p.id)}" onclick="handleFlashAddToCart(this.dataset.id)">
             <i class="fas fa-cart-plus"></i> <span>${addToCartText}</span>
           </button>
         </div>
@@ -11008,6 +11044,8 @@ ${text}
       if (typeof playChime === 'function') playChime('click');
       showToast('🛒 ئېتىبار باھالىق تاۋار سېۋەتكە قوشۇلدى!', 'success');
       updateCartUI();
+    } else if (res && !res.success && res.message) {
+      showToast(res.message, 'warning');
     }
   };
 
@@ -11782,7 +11820,9 @@ if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || wi
       return;
     }
 
-    currentQuickBuyProduct = prod;
+    const flashInfo = window.appStore.getActiveFlashSaleForProduct(prod.id, lang);
+    currentQuickBuyProduct = flashInfo ? { ...prod, price: flashInfo.price, oldPrice: flashInfo.originalPrice,
+      isFlashSale: true, flashDiscountPercent: flashInfo.flashDiscountPercent } : { ...prod, isFlashSale: false };
     currentQuickBuyQty = Math.max(1, Math.min(qty, prod.stock));
 
     const modal = document.getElementById('quickBuyModal');
@@ -11801,8 +11841,8 @@ if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || wi
     if (idEl) idEl.value = prod.id;
     if (qtyInput) qtyInput.value = currentQuickBuyQty;
 
-    const singlePrice = Number(prod.price) || 0;
-    const oldPrice = prod.oldPrice ? Number(prod.oldPrice) : 0;
+    const singlePrice = Number(currentQuickBuyProduct.price) || 0;
+    const oldPrice = Number(currentQuickBuyProduct.oldPrice) || 0;
     if (priceEl) priceEl.textContent = window.appStore.formatPrice(singlePrice);
     if (oldPriceEl) oldPriceEl.textContent = oldPrice > singlePrice ? window.appStore.formatPrice(oldPrice) : '';
 
@@ -11820,10 +11860,26 @@ if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || wi
   }
   window.openQuickBuyModal = openQuickBuyModal;
 
+  function refreshQuickBuyProduct() {
+    if (!currentQuickBuyProduct || !window.appStore) return;
+    const lang = window.appI18n ? window.appI18n.getLang() : 'ug';
+    const prod = window.appStore.getProductById(currentQuickBuyProduct.id, lang);
+    if (!prod) return;
+    const flashInfo = window.appStore.getActiveFlashSaleForProduct(prod.id, lang);
+    currentQuickBuyProduct = flashInfo ? { ...prod, price: flashInfo.price, oldPrice: flashInfo.originalPrice,
+      isFlashSale: true, flashDiscountPercent: flashInfo.flashDiscountPercent } : { ...prod, isFlashSale: false };
+    const priceEl = document.getElementById('quickBuyProdPrice');
+    const oldPriceEl = document.getElementById('quickBuyProdOldPrice');
+    if (priceEl) priceEl.textContent = window.appStore.formatPrice(currentQuickBuyProduct.price);
+    if (oldPriceEl) oldPriceEl.textContent = Number(currentQuickBuyProduct.oldPrice) > Number(currentQuickBuyProduct.price)
+      ? window.appStore.formatPrice(currentQuickBuyProduct.oldPrice) : '';
+  }
+
   function updateQuickBuyTotal() {
     if (!currentQuickBuyProduct) return;
+    refreshQuickBuyProduct();
     const singlePrice = Number(currentQuickBuyProduct.price) || 0;
-    const { totalCny: total } = quickBuyPricing(singlePrice, currentQuickBuyQty, window.appStore);
+    const { totalCny: total } = quickBuyPricing(singlePrice, currentQuickBuyQty, window.appStore, { isFlashSale: !!currentQuickBuyProduct.isFlashSale });
     const totalEl = document.getElementById('quickBuyFinalTotal');
     if (totalEl) totalEl.textContent = window.appStore.formatPrice(total);
   }
@@ -11892,7 +11948,8 @@ if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || wi
           submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> زاكاز بېرىلىۋاتىدۇ...';
         }
 
-        const promoTotals = quickBuyPricing(currentQuickBuyProduct.price, currentQuickBuyQty, window.appStore);
+        refreshQuickBuyProduct();
+        const promoTotals = quickBuyPricing(currentQuickBuyProduct.price, currentQuickBuyQty, window.appStore, { isFlashSale: !!currentQuickBuyProduct.isFlashSale });
 
         // Direct Order Creation in Store
         const orderData = {
@@ -11908,7 +11965,7 @@ if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || wi
           status: 'ساقلاۋاتىدۇ',
           discountCny: promoTotals.savings,
           deliveryFeeCny: promoTotals.deliveryFeeCny,
-          notes: '⚡ تېز سېتىۋېلىش ئارقىلىق بېرىلدى' + (promoTotals.savings > 0 ? ` | 🔥 2-سى %50 ئېتىبار: -${window.appStore.formatPrice(promoTotals.savings)}` : ''),
+          notes: '⚡ تېز سېتىۋېلىش ئارقىلىق بېرىلدى' + (currentQuickBuyProduct.isFlashSale ? ` | ⚡ كۈندىلىك -${currentQuickBuyProduct.flashDiscountPercent}% ئالاھىدە ئېتىبار` : '') + (promoTotals.savings > 0 ? ` | 🔥 2-سى %50 ئېتىبار: -${window.appStore.formatPrice(promoTotals.savings)}` : ''),
           language: lang,
           deductStock: true
         };

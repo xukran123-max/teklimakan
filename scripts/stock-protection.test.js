@@ -11,13 +11,14 @@ function promoStoreHarness(products, cart, wholeLira = false) {
   const source = read('js/store.js');
   const saved = new Map(), alerts = [], messages = [];
   const context = { window: { location: { pathname: '/' } }, document: { getElementById: () => null }, CURRENCY_RATES: { TRY: { rate: 1 } }, console, localStorage: { setItem: (k, v) => saved.set(k, v), getItem: k => saved.get(k) || null }, STORAGE_KEYS: { PRODUCTS: 'products', ORDERS: 'orders' } };
-  const methods = ['formatPrice', 'calculateSecondItemPromo', 'getCartDetailed', 'createOrder', 'addAdminManualOrder'].map(name => {
+  const methods = ['formatPrice', 'calculateSecondItemPromo', 'getCartDetailed', 'getActiveFlashSaleMap', 'getCustomerDailyFlashSaleProducts', 'createOrder', 'addAdminManualOrder'].map(name => {
     const start = source.indexOf(`  ${name}(`), match = /\n  \w+\(/.exec(source.slice(start + 5));
     assert.ok(start > 0 && match, name);
     return source.slice(start, start + 5 + match.index);
   }).join('\n');
   const store = vm.runInNewContext(`new (class {${methods}})()`, context);
   Object.assign(store, {
+    getCustomerRetentionSettings: () => ({ flashSale: { enabled: false } }),
     getProducts: () => products, getCart: () => cart, getLocalizedProduct: p => p,
     ...(wholeLira ? {} : { formatPrice: value => `₺${Number(value).toFixed(2)}` }),
     currentCurrency: 'TRY', convertPrice: v => v,

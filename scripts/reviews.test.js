@@ -464,6 +464,7 @@ function storefrontCards(product, products = [product]) {
   };
   const store = {
     isInWishlist: () => false, formatPrice: value => `₺${Number(value).toFixed(2)}`,
+    getActiveFlashSaleForProduct: () => null,
     getProductById: id => products.find(p => String(p.id) === String(id)),
     getProducts: () => products, getLocalizedProduct: p => p,
     convertPrice: v => v, getFreeShippingThreshold: () => 1000,
@@ -491,6 +492,54 @@ function storefrontCards(product, products = [product]) {
 }
 const cardProduct = extra => ({ id: 'PRD-123', name: 'سىناق مەھسۇلاتى', price: 25, oldPrice: 30, unit: 'دانە', stock: 39, ratingCount: 38, sales: 66, category: 'يېمەكلىك', brand: 'سىناق ماركىسى', agentId: 'AG-123', description: 'مەھسۇلاتنىڭ تولۇق چۈشەندۈرۈشى', translations: { ug_reviews: [] }, ...extra });
 const cardReviews = () => [review('approved', 4), review('approved', '5'), review('pending', 1), review('rejected', 2), null, review('approved', 'bad'), review('approved', 0), review('approved', 6), review('approved', Infinity)];
+
+test('flash QuickView shows real prices, no bundle, and discounted donation and pixel values', () => {
+  const product = cardProduct({ price: 100, oldPrice: 120 });
+  const b = storefrontCards(product);
+  b.context.window.appStore.getActiveFlashSaleForProduct = () => ({ price: 80, originalPrice: 100, flashDiscountPercent: 20 });
+  let pixel;
+  b.context.window.fbq = (...args) => { pixel = args[2]; };
+  const html = b.modal();
+  assert.match(html, /₺80\.00/);
+  assert.match(html, /line-through[^>]*>₺100\.00/);
+  assert.match(html, /qv-flash-pill/);
+  assert.match(html, /<bdi dir="ltr">-20%<\/bdi>/);
+  assert.doesNotMatch(html, /qv-bundle-selector/);
+  assert.match(html, /₺4\.00/);
+  assert.equal(pixel.value, 80);
+});
+
+test('flash QuickBuy preview and submitted order re-resolve prices without stacking', async () => {
+  const product = cardProduct({ price: 100 });
+  const { context } = storefrontCards(product);
+  let active = true, submitted;
+  context.window.appStore.getActiveFlashSaleForProduct = () => active ? { price: 80, originalPrice: 100, flashDiscountPercent: 20 } : null;
+  context.window.appStore.addAdminManualOrder = data => { submitted = data; return { success: false, message: 'سىناق' }; };
+  context.currentQuickBuyProduct = product;
+  context.currentQuickBuyQty = 2;
+  const get = id => context.document.getElementById(id);
+  for (const [id, value] of Object.entries({ quickBuyCustName: 'Customer', quickBuyCustPhone: '05551234567', quickBuyCustCity: 'City', quickBuyCustDistrict: 'District', quickBuyCustAddress: 'Street 123' })) get(id).value = value;
+  context.document.querySelector = () => ({ value: 'بانكا' });
+  const source = read('js/app.js');
+  const start = source.indexOf('  function refreshQuickBuyProduct(');
+  const setup = source.indexOf('  (function setupQuickBuyListeners()');
+  const end = source.indexOf('  })();', setup) + '  })();'.length;
+  vm.runInNewContext(source.slice(start, end), context);
+  context.updateQuickBuyTotal();
+  assert.equal(get('quickBuyFinalTotal').textContent, '₺200.00');
+  await get('quickBuyForm').events.submit({ preventDefault() {} });
+  assert.equal(submitted.items[0].price, 80);
+  assert.equal(submitted.discountCny, 0);
+  assert.equal(submitted.deliveryFeeCny, 40);
+  assert.match(submitted.notes, /⚡ كۈندىلىك -20% ئالاھىدە ئېتىبار/);
+  assert.doesNotMatch(submitted.notes, /2-سى %50/);
+  active = false;
+  context.updateQuickBuyTotal();
+  assert.equal(get('quickBuyFinalTotal').textContent, '₺190.00');
+  await get('quickBuyForm').events.submit({ preventDefault() {} });
+  assert.equal(submitted.items[0].price, 100);
+  assert.equal(submitted.discountCny, 50);
+});
 
 test('second-item totals normalize quantities and round each monetary amount', () => {
   const { context } = storefrontCards(cardProduct());
@@ -606,8 +655,8 @@ test('quick buy preview and submitted manual orders use the same discounted tota
     assert.equal(result.totalCny, result.net + result.deliveryFeeCny);
   }
   const source = read('js/app.js');
-  assert.match(source, /totalCny: total \} = quickBuyPricing\(singlePrice, currentQuickBuyQty, window.appStore\)/);
-  assert.match(source, /const promoTotals = quickBuyPricing\(currentQuickBuyProduct.price, currentQuickBuyQty, window.appStore\)/);
+  assert.match(source, /totalCny: total \} = quickBuyPricing\(singlePrice, currentQuickBuyQty, window.appStore, \{ isFlashSale: !!currentQuickBuyProduct.isFlashSale \}\)/);
+  assert.match(source, /const promoTotals = quickBuyPricing\(currentQuickBuyProduct.price, currentQuickBuyQty, window.appStore, \{ isFlashSale: !!currentQuickBuyProduct.isFlashSale \}\)/);
   assert.match(source, /discountCny: promoTotals.savings/); assert.match(source, /deliveryFeeCny: promoTotals.deliveryFeeCny/);
   assert.match(source, /🔥 2-سى %50 ئېتىبار: -\$\{window.appStore.formatPrice\(promoTotals.savings\)\}/);
 });
@@ -623,7 +672,7 @@ test('quick buy quantity controls update preview and submit identical promotion/
   context.console = console;
   let submitted;
   context.window.appStore.addAdminManualOrder = data => { submitted = data; return { success: false, message: 'سىناق' }; };
-  const totalStart = source.indexOf('  function updateQuickBuyTotal('), setupStart = source.indexOf('  (function setupQuickBuyListeners()');
+  const totalStart = source.indexOf('  function refreshQuickBuyProduct('), setupStart = source.indexOf('  (function setupQuickBuyListeners()');
   const setupEnd = source.indexOf('  })();', setupStart) + '  })();'.length;
   vm.runInNewContext(source.slice(totalStart, setupStart) + source.slice(setupStart, setupEnd), context);
   for (const quantity of [1, 2, 3, 4]) {
@@ -643,7 +692,7 @@ test('quick buy quantity controls update preview and submit identical promotion/
 test('complete storefront script exposes pricing to the standalone quick-buy engine before app initialization', () => {
   const nodes = new Map();
   const document = { readyState: 'loading', addEventListener() {}, getElementById: id => nodes.get(id) || null };
-  const context = { document, navigator: {}, localStorage: { getItem: () => null }, window: { navigator: {}, matchMedia: () => ({ matches: false }), addEventListener() {}, location: { protocol: 'file:', hostname: '' }, appStore: { formatPrice: v => `₺${v}`, convertPrice: v => v, getFreeShippingThreshold: () => 1000 } } };
+  const context = { document, navigator: {}, localStorage: { getItem: () => null }, window: { navigator: {}, matchMedia: () => ({ matches: false }), addEventListener() {}, location: { protocol: 'file:', hostname: '' }, appStore: { getProductById: () => null, getActiveFlashSaleForProduct: () => null, formatPrice: v => `₺${v}`, convertPrice: v => v, getFreeShippingThreshold: () => 1000 } } };
   vm.runInNewContext(read('js/app.js'), context);
   nodes.set('quickBuyFinalTotal', {});
   vm.runInNewContext('currentQuickBuyProduct = { price: 540 }; currentQuickBuyQty = 2; updateQuickBuyTotal();', context);
@@ -679,8 +728,8 @@ test('new storefront surfaces preserve RTL, responsive grids, white photos and c
   assert.match(css, /@media\s*\(max-width:\s*600px\)[\s\S]*?\.qv-specs-grid\s*\{[^}]*repeat\(2,/);
   assert.match(css, /\.qv-bundle-selector\s*\{[^}]*repeat\(2,[^}]*direction:\s*rtl/);
   assert.match(css, /body.dark-mode \.qv-similar-thumb img\s*\{\s*background:\s*#ffffff;/);
-  assert.match(read('index.html'), /js\/store\.js\?v=20261206_v2/);
-  assert.match(read('seidiye.html'), /js\/store\.js\?v=20261206_v2/);
+  assert.match(read('index.html'), /js\/store\.js\?v=20261206_v5/);
+  assert.match(read('seidiye.html'), /js\/store\.js\?v=20261206_v5/);
 });
 
 test('approved product review statistics handle missing arrays, invalid ratings and rounding without mutations', () => {
@@ -736,7 +785,7 @@ test('quick view detail modal retains complete metadata, exact stock, actions an
   assert.match(storefrontCards(cardProduct({ stock: 0 })).modal(), /ئامباردا يوق/);
   assert.doesNotMatch(html, /\uFFFD/);
   assert.match(read('index.html'), /<html[^>]*dir="rtl"/);
-  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v5/);
+  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v7/);
   assert.match(read('css/fonts.css'), /Noto Naskh Arabic/);
 });
 
@@ -840,6 +889,6 @@ test('product photo surfaces stay pure white in light and dark themes with inher
   }
   assert.match(css, /\.product-unit-line\s*\{[^}]*min-height:\s*1\.15rem/);
   assert.match(css, /\.product-discount-pill\s*\{[^}]*direction:\s*ltr;[^}]*unicode-bidi:\s*isolate;/);
-  assert.match(read('index.html'), /css\/style\.css\?v=20261206_v2/);
+  assert.match(read('index.html'), /css\/style\.css\?v=20261206_v3/);
   assert.match(read('AGENTS.md'), /بارلىق مەھسۇلات سۈرەتلىرىنىڭ تەگلىكى بىردەك ساپ ئاق \(`#FFFFFF`\) بولىدۇ\./);
 });

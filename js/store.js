@@ -8128,11 +8128,13 @@ class StoreManager {
     // 🎯 Meta (Facebook & Instagram) Pixel: AddToCart
     try {
       if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+        const flashInfo = this.getActiveFlashSaleForProduct(product.id);
+        const totalTry = Number((flashInfo ? flashInfo.price : product.price) || 0) * (qty || 1);
         window.fbq('track', 'AddToCart', {
           content_name: product.name,
           content_ids: [product.id],
           content_type: 'product',
-          value: Number(product.price || 0) * (qty || 1),
+          value: typeof this.convertPrice === 'function' ? this.convertPrice(totalTry) : totalTry,
           currency: this.currentCurrency || 'TRY'
         });
       }
@@ -8186,19 +8188,34 @@ class StoreManager {
     return { gross, savings, net, discountedUnits };
   }
 
-  getCartDetailed(lang = 'ug') {
+  getCartDetailed(lang = 'ug', now = new Date()) {
     const cart = this.getCart();
     const products = this.getProducts();
     let items = [];
     let subtotalCny = 0;
     let grossSubtotalCny = 0;
     let secondItemSavingsCny = 0;
+    let flashSaleSavingsCny = 0;
+    const flashMap = this.getActiveFlashSaleMap(lang, now);
 
     cart.forEach(cartItem => {
       const rawProd = products.find(prod => prod.id === cartItem.productId);
       if (rawProd) {
-        const p = this.getLocalizedProduct(rawProd, lang);
-        const { gross, savings, net, discountedUnits } = this.calculateSecondItemPromo(p.price, cartItem.quantity);
+        const p = { ...this.getLocalizedProduct(rawProd, lang) };
+        const flashItem = flashMap.get(rawProd.id);
+        let itemFlashSavingsCny = 0;
+        let totals;
+        if (flashItem) {
+          Object.assign(p, { price: flashItem.price, originalPrice: flashItem.originalPrice,
+            isFlashSale: true, flashDiscountPercent: flashItem.flashDiscountPercent });
+          const gross = Math.round(p.price * cartItem.quantity * 100) / 100;
+          totals = { gross, savings: 0, net: gross, discountedUnits: 0 };
+          itemFlashSavingsCny = Math.max(0, Math.round((flashItem.originalPrice - p.price) * cartItem.quantity * 100) / 100);
+          flashSaleSavingsCny = Math.round((flashSaleSavingsCny + itemFlashSavingsCny) * 100) / 100;
+        } else {
+          totals = this.calculateSecondItemPromo(p.price, cartItem.quantity);
+        }
+        const { gross, savings, net, discountedUnits } = totals;
         grossSubtotalCny = Math.round((grossSubtotalCny + gross) * 100) / 100;
         secondItemSavingsCny = Math.round((secondItemSavingsCny + savings) * 100) / 100;
         subtotalCny = Math.round((subtotalCny + net) * 100) / 100;
@@ -8207,6 +8224,7 @@ class StoreManager {
           quantity: cartItem.quantity,
           itemGrossTotalCny: gross,
           secondItemSavingsCny: savings,
+          flashSaleSavingsCny: itemFlashSavingsCny,
           discountedUnits,
           itemTotalCny: net,
           itemTotalFormatted: this.formatPrice(net)
@@ -8229,6 +8247,8 @@ class StoreManager {
       grossSubtotalCny,
       secondItemSavingsCny,
       secondItemSavingsFormatted: this.formatPrice(secondItemSavingsCny),
+      flashSaleSavingsCny,
+      flashSaleSavingsFormatted: this.formatPrice(flashSaleSavingsCny),
       subtotalCny,
       subtotalFormatted: this.formatPrice(subtotalCny),
       deliveryFeeCny,
@@ -8357,6 +8377,11 @@ class StoreManager {
     if (cartData.secondItemSavingsCny > 0) {
       const promoNote = `🔥 2-سى %50 ئېتىبار: -${this.formatPrice(cartData.secondItemSavingsCny)}`;
       notes = notes ? `${notes} | ${promoNote}` : promoNote;
+    }
+
+    if (cartData.flashSaleSavingsCny > 0) {
+      const flashNote = `⚡ كۈندىلىك ئالاھىدە ئېتىبار: -${this.formatPrice(cartData.flashSaleSavingsCny)}`;
+      notes = notes ? `${notes} | ${flashNote}` : flashNote;
     }
 
     const rawDisc = Number(couponDiscountCny);
@@ -9844,13 +9869,94 @@ class StoreManager {
     return spinRecord;
   }
 
-  getCustomerDailyFlashSaleProducts(lang = null) {
+  getIstanbulDateParts(now = new Date()) {
+    let parts;
+    try {
+      const fields = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      }).formatToParts(now);
+      const values = {};
+      fields.forEach(part => { values[part.type] = Number(part.value); });
+      parts = { year: values.year, month: values.month, day: values.day,
+        hours: values.hour === 24 ? 0 : values.hour, minutes: values.minute, seconds: values.second };
+      if (!Object.values(parts).every(Number.isFinite)) throw new Error('Invalid date parts');
+    } catch (e) {
+      const shifted = new Date(now.getTime() + 3 * 3600 * 1000);
+      parts = { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate(),
+        hours: shifted.getUTCHours(), minutes: shifted.getUTCMinutes(), seconds: shifted.getUTCSeconds() };
+    }
+    const { year, month, day } = parts;
+    return { ...parts, dateKey: year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0'),
+      dayNumber: Math.floor(Date.UTC(year, month - 1, day) / 86400000) };
+  }
+
+  selectDailyFlashSaleProducts(allProds, now = new Date(), count = 6) {
+    count = Math.max(1, Math.floor(Number(count) || 6));
+    const sorted = allProds.slice().sort((a, b) => {
+      const x = String(a.id || ''), y = String(b.id || '');
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    if (sorted.length <= count) return sorted;
+    const { dayNumber } = this.getIstanbulDateParts(now);
+    // A continuous shuffled ring avoids padding and independent cycle boundaries.
+    // Adjacent windows contain 2 * count distinct entries whenever N >= 2 * count;
+    // every ceil(N / count) consecutive days cover the entire catalog.
+    let seed = 0x9e3779b9;
+    const random = () => {
+      seed = (seed + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const shuffled = sorted.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    const offset = (((dayNumber % sorted.length) * count) % sorted.length + sorted.length) % sorted.length;
+    const selected = Array.from({ length: count }, (_, i) => shuffled[(offset + i) % shuffled.length]);
+    return selected;
+  }
+
+  getActiveFlashSaleMap(lang = null, now = new Date()) {
+    return new Map(this.getCustomerDailyFlashSaleProducts(lang, now).map(p => [p.id, p]));
+  }
+
+  getActiveFlashSaleForProduct(productId, lang = null, now = new Date()) {
+    return this.getActiveFlashSaleMap(lang, now).get(productId) || null;
+  }
+
+  getFlashSalePreview(lang = 'ug', now = new Date(), overrides = {}) {
+    const flash = { ...this.getCustomerRetentionSettings().flashSale, ...overrides };
+    const tomorrow = new Date(now.getTime() + 86400000);
+    const previewDay = date => ({
+      dateKey: this.getIstanbulDateParts(date).dateKey,
+      products: this.getCustomerDailyFlashSaleProducts(lang, date, overrides)
+    });
+    const today = previewDay(now);
+    const manualConfigured = Array.isArray(flash.productIds) && flash.productIds.length > 0;
+    return {
+      today,
+      tomorrow: previewDay(tomorrow),
+      manualConfigured,
+      manual: manualConfigured && today.products.some(p => flash.productIds.includes(p.id))
+    };
+  }
+
+  getCustomerDailyFlashSaleProducts(lang = null, now = new Date(), overrides = {}) {
     const activeLang = lang || (window.appI18n ? window.appI18n.getLang() : 'ug');
     const ret = this.getCustomerRetentionSettings();
-    const flash = ret.flashSale || {};
+    const flash = { ...ret.flashSale };
+    if (typeof overrides.enabled === 'boolean') flash.enabled = overrides.enabled;
+    if (Array.isArray(overrides.productIds)) flash.productIds = overrides.productIds;
+    const overrideDiscount = Number(overrides.discountPercentage);
+    if (Number.isFinite(overrideDiscount) && overrideDiscount >= 1 && overrideDiscount <= 80) {
+      flash.discountPercentage = overrideDiscount;
+    }
     if (!flash.enabled) return [];
 
-    const discountPct = Number(flash.discountPercentage) || 20;
+    const discountPct = Math.min(80, Math.max(1, Number(flash.discountPercentage) || 20));
     const allProds = this.getProducts().filter(p => {
       const status = p.approvalStatus || 'تەستىقلاندى';
       const isApproved = status !== 'ساقلاۋاتىدۇ' && status !== 'رەت قىلىندى' && status !== 'rejected' && status !== 'pending';
@@ -9861,9 +9967,8 @@ class StoreManager {
     if (Array.isArray(flash.productIds) && flash.productIds.length > 0) {
       selected = allProds.filter(p => flash.productIds.includes(p.id));
     }
-
     if (selected.length === 0) {
-      selected = allProds.slice(0, 6);
+      selected = this.selectDailyFlashSaleProducts(allProds, now, 6);
     }
 
     return selected.map(p => {

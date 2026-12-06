@@ -414,3 +414,110 @@ test('review UI integration preserves UTF-8 Uyghur labels, RTL, inherited fonts 
   assert.match(read('js/app.js'), /quickViewReviewsSection/); assert.match(read('js/admin.js'), /tabId === 'reviews'.*loadAdminReviews/);
   for (const name of ['scripts/reviews-protection.sql', 'scripts/reviews-setup.txt']) assert.equal(fs.existsSync(require('node:path').join(__dirname, '..', name)), false);
 });
+
+// These renderers are named createSingleProductCard and openQuickView in this repository.
+function storefrontCards(product) {
+  const source = read('js/app.js');
+  new vm.Script(source, { filename: 'js/app.js' });
+  const names = ['approvedProductReviewStats', 'getMerchantBadgeHtml', 'getAgentBadgeHtml', 'createSingleProductCard', 'createShowcaseShelfElement', 'openQuickView'];
+  const functions = names.map(name => {
+    const start = source.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, name);
+    const next = /\n(?:  )?function \w+\(/.exec(source.slice(start + 1));
+    assert.ok(next, `function boundary for ${name}`);
+    return source.slice(start, start + 1 + next.index);
+  }).join('\n');
+  class Element {
+    constructor() { this.children = []; this.dataset = {}; this.style = {}; this.innerHTML = ''; this.classList = { add() {}, remove() {} }; }
+    appendChild(el) { this.children.push(el); return el; }
+    setAttribute() {}
+    addEventListener() {}
+    querySelector() { return null; }
+  }
+  const roots = new Map();
+  const document = {
+    createElement: () => new Element(),
+    getElementById(id) { if (!roots.has(id)) roots.set(id, new Element()); return roots.get(id); }
+  };
+  const i18n = {
+    t: key => ({ reviewsText: 'باھا', addToCart: 'سېۋەتكە قوشۇش', outOfStock: 'ئامباردا يوق', itemsUnit: 'دانە', inStock: 'ئامباردا بار:', brandLabel: 'ماركا:', agentIdLabel: 'ۋاكالەتچى ID:' })[key] || '',
+    getLang: () => 'ug', getUnitName: v => v, getBadgeName: v => v,
+    getCategoryName: v => v, getBrandName: v => v
+  };
+  const store = {
+    isInWishlist: () => false, formatPrice: value => `₺${Number(value).toFixed(2)}`,
+    getProductById: () => product,
+    getCharityFundConfig: () => ({ enabled: true, percentage: 5 })
+  };
+  let mounted;
+  const context = {
+    document, window: { appI18n: i18n, appStore: store, TeklimakanReviews: { mountProductReviews: p => { mounted = p; } } },
+    requestAnimationFrame() {}, updateProductJsonLd() {}
+  };
+  vm.runInNewContext(functions, context);
+  return {
+    stats: p => context.approvedProductReviewStats(p),
+    card: () => context.createSingleProductCard(product, i18n, store).innerHTML,
+    shelf: () => context.createShowcaseShelfElement({ id: 'test', title: 'مەھسۇلاتلار', products: [product] }).children[1].children[1].children[0].innerHTML,
+    modal() { context.openQuickView(product.id); assert.equal(mounted, product); return roots.get('quickViewModalBody').innerHTML; }
+  };
+}
+const cardProduct = extra => ({ id: 'PRD-123', name: 'سىناق مەھسۇلاتى', price: 25, oldPrice: 30, unit: 'دانە', stock: 39, ratingCount: 38, sales: 66, category: 'يېمەكلىك', brand: 'سىناق ماركىسى', agentId: 'AG-123', description: 'مەھسۇلاتنىڭ تولۇق چۈشەندۈرۈشى', translations: { ug_reviews: [] }, ...extra });
+const cardReviews = () => [review('approved', 4), review('approved', '5'), review('pending', 1), review('rejected', 2), null, review('approved', 'bad'), review('approved', 0), review('approved', 6), review('approved', Infinity)];
+
+test('approved product review statistics handle missing arrays, invalid ratings and rounding without mutations', () => {
+  const b = storefrontCards(cardProduct());
+  for (const product of [undefined, {}, { translations: { ug_reviews: {} } }]) {
+    assert.equal(b.stats(product).count, 0); assert.equal(b.stats(product).average, 0);
+  }
+  const product = cardProduct({ translations: { ug_reviews: cardReviews() } });
+  const before = JSON.stringify(product);
+  assert.equal(b.stats(product).count, 2); assert.equal(b.stats(product).average, 4.5);
+  assert.equal(JSON.stringify(product), before);
+  assert.equal(b.stats(cardProduct({ translations: { ug_reviews: [review('approved', 4), review('approved', 4), review('approved', 5)] } })).average, 4.3);
+});
+
+test('product cards with normal stock omit repeated metadata and legacy fake reviews', () => {
+  const html = storefrontCards(cardProduct()).card();
+  assert.doesNotMatch(html, /product-category-row|product-category-tag|getMerchantBadgeHtml|ئىشەنچىلىك سودىگەر|product-merchant-tag|product-agent-badge|سېتىلغىنى|ئامباردا بار:|\(38 باھا\)|product-rating|product-stock-bar/);
+  for (const value of ['product-card-thumb', 'product-wish-btn', 'product-share-btn', 'product-title', 'سىناق مەھسۇلاتى', 'current-price', '₺25.00', 'دانە', 'original-price', '₺30.00', 'product-card-actions', 'btn-add-cart', 'سېۋەتكە قوشۇش']) assert.ok(html.includes(value), value);
+});
+
+test('product cards render only real approved ratings, with priority over stock warnings', () => {
+  for (const stock of [39, 3, 0]) {
+    const html = storefrontCards(cardProduct({ stock, translations: { ug_reviews: cardReviews() } })).card();
+    assert.match(html, /class="product-rating"><i class="fas fa-star"><\/i><span>4\.5<\/span><span class="rating-count">\(2 باھا\)/);
+    assert.doesNotMatch(html, /product-stock-bar|\(38 باھا\)/);
+  }
+});
+
+test('unreviewed product cards show a single stock warning only at the required thresholds', () => {
+  const html = storefrontCards(cardProduct({ stock: 3 })).card();
+  assert.match(html, /stock-status-low/);
+  assert.match(html, /پەقەت <bdi class="number-latin">3<\/bdi> دانە قالدى/);
+  assert.doesNotMatch(html, /product-rating|stock-status-in/);
+  assert.match(storefrontCards(cardProduct({ stock: '5' })).card(), /stock-status-low/);
+  assert.doesNotMatch(storefrontCards(cardProduct({ stock: 6 })).card(), /product-stock-bar/);
+  const empty = storefrontCards(cardProduct({ stock: 0 })).card();
+  assert.match(empty, /stock-status-out/); assert.match(empty, /ئامباردا يوق/);
+  assert.match(empty, /class="btn-add-cart"[^>]*disabled/);
+});
+
+test('showcase shelves hide unapproved ratings and display only the real approved average and count', () => {
+  assert.doesNotMatch(storefrontCards(cardProduct({ translations: { ug_reviews: [review('pending'), review('rejected')] } })).shelf(), /shelf-card-rating/);
+  const html = storefrontCards(cardProduct({ translations: { ug_reviews: cardReviews() } })).shelf();
+  assert.match(html, /class="shelf-card-rating"/);
+  assert.match(html, />4\.5<\/span>/);
+  assert.match(html, /class="rating-count">\(<bdi class="number-latin">2<\/bdi>\)/);
+  assert.doesNotMatch(html, /fa-camera|cam-icon|>38<\/bdi>/);
+});
+
+test('quick view detail modal retains complete metadata, exact stock, actions and RTL reviews', () => {
+  const html = storefrontCards(cardProduct()).modal();
+  for (const value of ['يېمەكلىك', 'سىناق ماركىسى', 'product-merchant-tag', 'ئىشەنچىلىك سودىگەر', 'product-agent-badge', 'AG-123', 'quick-view-charity-badge', '%5', '₺25.00', '₺30.00', 'دانە', 'مەھسۇلاتنىڭ تولۇق چۈشەندۈرۈشى', 'product-stock-status in-stock', '>39</strong>', 'quick-view-actions', 'modalQuickBuyBtn', 'modalAddToCartBtn', 'modalInstantBuyWaBtn', 'modalShareProductBtn', 'id="quickViewReviewsSection" dir="rtl"']) assert.ok(html.includes(value), value);
+  assert.match(storefrontCards(cardProduct({ stock: 0 })).modal(), /ئامباردا يوق/);
+  assert.doesNotMatch(html, /\uFFFD/);
+  assert.match(read('index.html'), /<html[^>]*dir="rtl"/);
+  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v2/);
+  assert.match(read('css/fonts.css'), /Noto Naskh Arabic/);
+});

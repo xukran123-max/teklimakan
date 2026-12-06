@@ -20,6 +20,14 @@ if (typeof window !== 'undefined') window.isPseudoCategory = isPseudoCategory;
  * ================================================================
  */
 
+function approvedProductReviewStats(product) {
+  const reviews = Array.isArray(product?.translations?.ug_reviews) ? product.translations.ug_reviews : [];
+  const approved = reviews.filter(r => r && r.status === 'approved' && Number.isFinite(Number(r.rating)) && Number(r.rating) >= 1 && Number(r.rating) <= 5);
+  const count = approved.length;
+  const sum = approved.reduce((total, r) => total + Number(r.rating), 0);
+  return { count, average: count ? Number((sum / count).toFixed(1)) : 0 };
+}
+
 function initTeklimakanApp() {
   let currentCategory = 'all';
   let currentBrand = 'all';
@@ -1361,7 +1369,6 @@ function initTeklimakanApp() {
     card.className = `product-card ${window.spotlightProductId === product.id ? 'deal-spotlight-active' : ''}`;
     card.dataset.id = product.id;
 
-    let stockHtml = '';
     const rawUnit = (product.unit && product.unit !== 'custom') ? product.unit : '';
     const cleanUnitStr = (u) => {
       if (!u || typeof u !== 'string') return '';
@@ -1381,12 +1388,14 @@ function initTeklimakanApp() {
     const unitWord = (i18n && typeof i18n.t === 'function') ? i18n.t('itemsUnit') : 'دانە';
     const stockUnitLabel = localizedUnit ? (/\d/.test(localizedUnit) ? `${unitWord} (${localizedUnit})` : localizedUnit) : unitWord;
 
-    if (product.stock <= 0) {
-      stockHtml = `<span class="stock-status-out"><i class="fas fa-times-circle"></i> ${i18n.t('outOfStock')}</span>`;
-    } else if (product.stock <= 8) {
-      stockHtml = `<span class="stock-status-low"><i class="fas fa-exclamation-circle"></i> ${i18n.t('lowStock')} <bdi class="number-latin">${product.stock}</bdi> ${stockUnitLabel}</span>`;
-    } else {
-      stockHtml = `<span class="stock-status-in"><i class="fas fa-check-circle"></i> ${i18n.t('inStock')}</span>`;
+    const approvedStats = approvedProductReviewStats(product);
+    let statusHtml = '';
+    if (approvedStats.count > 0) {
+      statusHtml = `<div class="product-rating"><i class="fas fa-star"></i><span>${approvedStats.average.toFixed(1)}</span><span class="rating-count">(${approvedStats.count} ${i18n.t('reviewsText')})</span></div>`;
+    } else if (Number(product.stock) <= 0) {
+      statusHtml = `<div class="product-stock-bar"><span class="stock-status-out"><i class="fas fa-times-circle"></i> ${i18n.t('outOfStock')}</span></div>`;
+    } else if (Number(product.stock) > 0 && Number(product.stock) <= 5) {
+      statusHtml = `<div class="product-stock-bar"><span class="stock-status-low"><i class="fas fa-exclamation-circle"></i> پەقەت <bdi class="number-latin">${Number(product.stock)}</bdi> ${stockUnitLabel} قالدى</span></div>`;
     }
 
     let badgeHtml = '';
@@ -1401,8 +1410,6 @@ function initTeklimakanApp() {
     const formattedPrice = store.formatPrice(product.price);
     const formattedOldPrice = product.oldPrice ? store.formatPrice(product.oldPrice) : null;
     const isWish = store.isInWishlist(product.id);
-    const safeRating = Number(String(product.rating || 5).replace(',', '.'));
-    const displayRating = isNaN(safeRating) ? '5.0' : safeRating.toFixed(1);
 
     card.innerHTML = `
       <div class="product-card-thumb" title="${product.name} - ${i18n.t('quickView')}">
@@ -1421,22 +1428,7 @@ function initTeklimakanApp() {
       <div class="product-card-body">
         <h3 class="product-title" title="${product.name}">${product.name}</h3>
 
-        <div class="product-category-row" style="margin-bottom: 0.45rem; display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
-          <span class="product-category-tag" title="${i18n.getCategoryName(product.category)}"><i class="${window.appStore && typeof window.appStore.getCategoryIcon === 'function' ? window.appStore.getCategoryIcon(product.category) : 'fas fa-tag'}"></i> <span>${i18n.getCategoryName(product.category)}</span></span>
-          ${getMerchantBadgeHtml(product)}
-          ${getAgentBadgeHtml(product, true)}
-        </div>
-        
-        <div class="product-rating">
-          <i class="fas fa-star"></i>
-          <span>${displayRating}</span>
-          <span class="rating-count">(${product.ratingCount || 10} ${i18n.t('reviewsText')})</span>
-        </div>
-
-        <div class="product-stock-bar">
-          ${stockHtml}
-          ${Number(product.sales) > 0 ? `<span class="sales-count">${i18n.t('salesCount')} <bdi class="number-latin">${product.sales}</bdi></span>` : ''}
-        </div>
+        ${statusHtml}
 
         <div class="product-pricing">
           <span class="current-price">${formattedPrice}${product.unit ? `<small class="unit-text" style="font-size: 0.82rem; font-weight: normal; color: var(--text-muted); margin-right: 4px;"> / <bdi>${product.unit}</bdi></small>` : ''}</span>
@@ -1497,9 +1489,7 @@ function initTeklimakanApp() {
       const isWish = window.appStore.isInWishlist(product.id);
       const formattedPrice = window.appStore.formatPrice(product.price);
       const formattedOldPrice = product.oldPrice ? window.appStore.formatPrice(product.oldPrice) : null;
-      const safeRating = Number(String(product.rating || 5).replace(',', '.'));
-      const displayRating = isNaN(safeRating) ? '5.0' : safeRating.toFixed(1);
-      const reviewCount = product.ratingCount || 24;
+      const approvedStats = approvedProductReviewStats(product);
 
       // Strip badge:
       const stripColorClass = shelf.badgeStripBgType ? `strip-${shelf.badgeStripBgType}` : 'strip-green';
@@ -1544,12 +1534,11 @@ function initTeklimakanApp() {
           </div>
 
           <div>
-            <div class="shelf-card-rating">
+            ${approvedStats.count > 0 ? `<div class="shelf-card-rating">
               <i class="fas fa-star"></i>
-              <span class="number-latin" style="font-weight: 700;">${displayRating}</span>
-              <span class="rating-count">(<bdi class="number-latin">${reviewCount}</bdi>)</span>
-              <i class="fas fa-camera cam-icon"></i>
-            </div>
+              <span class="number-latin" style="font-weight: 700;">${approvedStats.average.toFixed(1)}</span>
+              <span class="rating-count">(<bdi class="number-latin">${approvedStats.count}</bdi>)</span>
+            </div>` : ''}
 
             <div class="shelf-card-pricing">
               <span class="shelf-card-price number-latin">${formattedPrice}</span>

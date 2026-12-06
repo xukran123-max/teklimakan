@@ -7200,7 +7200,9 @@ class StoreManager {
       this.saveUserEdit(product);
       this.notifyDataChange('products');
       if (window.TeklimakanSupabase) {
-        this.trackCloudWrite(window.TeklimakanSupabase.upsertProduct(product), 'product rejection');
+        this.trackCloudWrite(typeof window.TeklimakanSupabase.patchProductFields === 'function'
+          ? window.TeklimakanSupabase.patchProductFields(product.id, { approval_status: product.approvalStatus })
+          : window.TeklimakanSupabase.upsertProduct(product), 'product rejection');
       }
       return { success: true, message: `«${product.name}» مەھسۇلاتى ئېلان قىلىنىشتىن رەت قىلىندى.` };
     }
@@ -7241,14 +7243,18 @@ class StoreManager {
     const products = this.getProducts();
     const product = products.find(p => p.id === id);
     if (product) {
-      product.stock = Math.max(0, parseInt(newStock, 10));
+      const parsed = parseInt(newStock, 10);
+      if (!Number.isFinite(parsed)) return false;
+      product.stock = Math.max(0, parsed);
       product.isUserEdited = true;
       product.updatedAt = new Date().toISOString();
       localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(products));
       this.saveUserEdit(product);
       this.notifyDataChange('products');
       if (window.TeklimakanSupabase) {
-        this.trackCloudWrite(window.TeklimakanSupabase.upsertProduct(product), 'stock update');
+        this.trackCloudWrite(typeof window.TeklimakanSupabase.patchProductFields === 'function'
+          ? window.TeklimakanSupabase.patchProductFields(product.id, { stock: product.stock })
+          : window.TeklimakanSupabase.upsertProduct(product), 'stock update');
       }
       return true;
     }
@@ -7266,7 +7272,9 @@ class StoreManager {
       this.saveUserEdit(product);
       this.notifyDataChange('products');
       if (window.TeklimakanSupabase) {
-        this.trackCloudWrite(window.TeklimakanSupabase.upsertProduct(product), 'featured status update');
+        this.trackCloudWrite(typeof window.TeklimakanSupabase.patchProductFields === 'function'
+          ? window.TeklimakanSupabase.patchProductFields(product.id, { featured: Boolean(product.featured) })
+          : window.TeklimakanSupabase.upsertProduct(product), 'featured status update');
       }
       return product.featured;
     }
@@ -8391,13 +8399,15 @@ class StoreManager {
     cartData.items.forEach(item => {
       const prod = products.find(p => p.id === item.product.id);
       if (prod) {
-        prod.stock -= item.quantity;
-        prod.sales = (prod.sales || 0) + item.quantity;
+        prod.stock = Math.max(0, (Number(prod.stock) || 0) - item.quantity);
+        prod.sales = (Number(prod.sales) || 0) + item.quantity;
         prod.isUserEdited = true;
         prod.updatedAt = new Date().toISOString();
         this.saveUserEdit(prod);
         if (window.TeklimakanSupabase) {
-          this.trackCloudWrite(window.TeklimakanSupabase.upsertProduct(prod), 'order inventory update');
+          this.trackCloudWrite(typeof window.TeklimakanSupabase.patchProductFields === 'function'
+            ? window.TeklimakanSupabase.patchProductFields(prod.id, { stock: prod.stock, sales: prod.sales })
+            : window.TeklimakanSupabase.upsertProduct(prod), 'order inventory update');
         }
         if (prod.stock <= 3) {
           lowStockAlerts.push(`• <b>${prod.name}</b>: قالدۇق زاپىسى پەقەت <b>${prod.stock}</b> دانە قالدى!`);
@@ -8875,8 +8885,10 @@ class StoreManager {
           prod.updatedAt = new Date().toISOString();
           this.saveUserEdit(prod);
           changedProds = true;
-          if (window.TeklimakanSupabase && typeof window.TeklimakanSupabase.upsertProduct === 'function') {
-            this.trackCloudWrite(window.TeklimakanSupabase.upsertProduct(prod), 'admin manual order inventory');
+          if (window.TeklimakanSupabase) {
+            this.trackCloudWrite(typeof window.TeklimakanSupabase.patchProductFields === 'function'
+              ? window.TeklimakanSupabase.patchProductFields(prod.id, { stock: prod.stock, sales: prod.sales })
+              : window.TeklimakanSupabase.upsertProduct(prod), 'admin manual order inventory');
           }
         }
       });

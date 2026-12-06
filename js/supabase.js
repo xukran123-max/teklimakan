@@ -14,7 +14,7 @@ const SUPABASE_CONFIG = {
 let _supabaseClient = null;
 let _realtimeChannel = null;
 function getSupabase() {
-  if (!_supabaseClient && window.supabase && typeof window.supabase.createClient === 'function') {
+  if (!_supabaseClient && typeof window !== 'undefined' && window.supabase && typeof window.supabase.createClient === 'function') {
     try {
       _supabaseClient = window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
     } catch(e) {
@@ -24,7 +24,47 @@ function getSupabase() {
   return _supabaseClient;
 }
 
-window.TeklimakanSupabase = {
+function productPatchPayload(fields) {
+  const payload = {};
+  if (!fields || typeof fields !== 'object') return payload;
+  for (const key of ['stock', 'sales']) {
+    if (!Object.prototype.hasOwnProperty.call(fields, key)) continue;
+    const value = fields[key];
+    if (value !== undefined && value !== null &&
+        (typeof value === 'number' || typeof value === 'string') &&
+        Number.isFinite(Number(value))) {
+      payload[key] = Math.max(0, Math.floor(Number(value)));
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(fields, 'featured') &&
+      fields.featured !== undefined && fields.featured !== null &&
+      ['boolean', 'number', 'string'].includes(typeof fields.featured)) {
+    payload.featured = Boolean(fields.featured);
+  }
+  if (Object.prototype.hasOwnProperty.call(fields, 'approval_status') &&
+      typeof fields.approval_status === 'string' && fields.approval_status.trim()) {
+    payload.approval_status = fields.approval_status;
+  }
+  return payload;
+}
+
+function mergeProductTranslations(remoteTranslations = {}, localTranslations = {}) {
+  const plainObject = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const remote = plainObject(remoteTranslations);
+  const local = plainObject(localTranslations);
+  const translations = { ...remote, ...local };
+  for (const key of Object.keys(remote)) {
+    if (key === 'tr' || key === 'en' || key === 'share_image_tr' ||
+        /^(system_|last_social_|last_push_)/.test(key) ||
+        (key === 'share_image_ug' && !(typeof local.share_image_ug === 'string' && local.share_image_ug.trim()))) {
+      translations[key] = remote[key];
+    }
+  }
+  translations.ug = { ...plainObject(remote.ug), ...plainObject(local.ug) };
+  return translations;
+}
+
+const TeklimakanSupabase = {
   config: SUPABASE_CONFIG,
   getClient: getSupabase,
 
@@ -175,12 +215,44 @@ window.TeklimakanSupabase = {
   },
 
   // تاۋارنى بۇلۇتقا ساقلاش ياكى يېڭىلاش
+  async patchProductFields(productId, fields) {
+    const sb = getSupabase();
+    if (!sb || !productId || !fields || typeof fields !== 'object') return false;
+    try {
+      const payload = productPatchPayload(fields);
+      if (!Object.keys(payload).length) return false;
+      const { data, error } = await sb.from('products').update(payload).eq('id', productId).select('id');
+      if (error) throw error;
+      if (!Array.isArray(data) || data.length === 0) {
+        console.warn('Supabase patchProductFields: no matching product row', productId);
+        return false;
+      }
+      this.invalidateProductsCache();
+      return true;
+    } catch (e) {
+      console.warn('Supabase patchProductFields:', e);
+      return false;
+    }
+  },
+
   async upsertProduct(product) {
     const sb = getSupabase();
     if (!sb) return false;
     try {
       // unit ۋە تەھرىر ھالىتىنى translations JSONB ئىچىگە پۈتۈپ، بارلىق ئۈسكۈنىلەردە ماسلىشىشىغا كاپالەتلىك قىلىش
-      const translations = { ...(product.translations || {}) };
+      let remoteTranslations = {};
+      try {
+        const { data, error } = await sb.from('products').select('translations').eq('id', product.id).maybeSingle();
+        if (error) {
+          console.warn('Supabase translations:', error);
+          return false;
+        }
+        if (data) remoteTranslations = data.translations;
+      } catch (e) {
+        console.warn('Supabase translations:', e);
+        return false;
+      }
+      const translations = mergeProductTranslations(remoteTranslations, product.translations || {});
       if (product.unit) {
         translations.unit = product.unit;
       }
@@ -200,7 +272,7 @@ window.TeklimakanSupabase = {
         category: product.category || '',
         price: Number(product.price),
         old_price: product.oldPrice ? Number(product.oldPrice) : null,
-        stock: product.stock !== undefined ? Number(product.stock) : 0,
+        stock: Math.max(0, Number.isFinite(Number(product.stock)) ? Number(product.stock) : 0),
         sales: product.sales || 0,
         rating: product.rating || 5.0,
         rating_count: product.ratingCount || 1,
@@ -670,3 +742,7 @@ window.TeklimakanSupabase = {
     }
   }
 };
+if (typeof window !== 'undefined') window.TeklimakanSupabase = TeklimakanSupabase;
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { TeklimakanSupabase, productPatchPayload, mergeProductTranslations };
+}

@@ -19,6 +19,7 @@ const {
   getMetaCredentials,
   getSafeCredentials,
   saveMetaCredentials,
+  saveProductCustomSocialCaption,
   validateSocialSettingsPatch,
   loadSocialSettingsFromSupabase,
   saveSocialSettingsToSupabase,
@@ -326,6 +327,11 @@ async function handleSocialRequest(req, res) {
     const action = body.action || 'status';
 
     try {
+      if (action === 'save_product_caption') {
+        const result = await saveProductCustomSocialCaption(body.productId, body.caption ?? '');
+        return res.status(200).json({ success: true, ...result });
+      }
+
       // A. Meta ئۇلىنىشىنى سىناش
       if (action === 'test_connection') {
         const testRes = await testMetaConnection(body.accessToken, body.pageId, body.instagramId);

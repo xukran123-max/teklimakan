@@ -10,6 +10,7 @@
 
   let currentSettings = null;
   let allProducts = [];
+  let captionSaving = false;
   const socialDayNames = { '1': 'دۈشەنبە', '2': 'سەيشەنبە', '3': 'چارشەنبە', '4': 'پەيشەنبە', '5': 'جۈمە', '6': 'شەنبە', '0': 'يەكشەنبە' };
   const socialDayOrder = ['1', '2', '3', '4', '5', '6', '0'];
 
@@ -121,10 +122,15 @@
       btnPublishNow.addEventListener('click', handlePublishNow);
     }
 
+    document.getElementById('socialCustomCaptionInput')?.addEventListener('input', updateSocialPreview);
+    document.getElementById('btnSaveSocialCaption')?.addEventListener('click', () => saveSocialCaption(false));
+    document.getElementById('btnClearSocialCaption')?.addEventListener('click', () => saveSocialCaption(true));
+    syncSocialCaptionEditor();
+
     // تاۋار تاللانغاندا ئالدىن كۆرۈشنى يېڭىلاش
     const selProd = document.getElementById('socialProductSelect');
     if (selProd) {
-      selProd.addEventListener('change', updateSocialPreview);
+      selProd.addEventListener('change', () => { syncSocialCaptionEditor(); updateSocialPreview(); });
     }
   }
 
@@ -145,6 +151,8 @@
         sel.innerHTML = '<option value="">-- ئاپتوماتىك كېيىنكى تاۋارنى تاللاش (تەۋسىيە) --</option>' +
           allProducts.map(p => `<option value="${p.id}">${p.id} - ${p.name} (₺${p.price})</option>`).join('');
       }
+      syncSocialCaptionEditor();
+      updateSocialPreview();
     } catch (e) {
       console.warn('Products load warning for social:', e);
     }
@@ -473,17 +481,75 @@
   }
 
   // 10. ئالدىن كۆرۈشنى يېڭىلاش
-  function sanitizeSocialText(value) {
+  function syncSocialCaptionEditor() {
+    const prod = allProducts.find(p => p.id === document.getElementById('socialProductSelect')?.value);
+    const input = document.getElementById('socialCustomCaptionInput');
+    if (input) input.value = prod?.translations?.custom_social_caption_ug || '';
+    for (const id of ['socialCustomCaptionInput', 'btnSaveSocialCaption', 'btnClearSocialCaption']) {
+      const element = document.getElementById(id);
+      if (element) element.disabled = !prod || captionSaving;
+    }
+    const badge = document.getElementById('socialCaptionModeBadge');
+    if (badge) badge.textContent = prod?.translations?.custom_social_caption_ug?.trim()
+      ? 'خاس تېكىست ساقلانغان' : 'ئاپتوماتىك 6 خىل ئۇسلۇب';
+  }
+
+  async function saveSocialCaption(clear) {
+    const prod = allProducts.find(p => p.id === document.getElementById('socialProductSelect')?.value);
+    if (!prod || captionSaving) return false;
+    const input = document.getElementById('socialCustomCaptionInput');
+    const caption = clear ? '' : (input?.value || '');
+    if (clear && input) { input.value = ''; updateSocialPreview(); }
+    captionSaving = true;
+    for (const id of ['socialCustomCaptionInput', 'btnSaveSocialCaption', 'btnClearSocialCaption']) {
+      const element = document.getElementById(id);
+      if (element) element.disabled = true;
+    }
+    try {
+      const res = await fetch('/api/social-broadcast', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save_product_caption', productId: prod.id, caption })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'خاس تېكىستنى ساقلىغىلى بولمىدى.');
+      prod.translations = { ...prod.translations };
+      if (data.hasCustomCaption) prod.translations.custom_social_caption_ug = data.savedCaption;
+      else delete prod.translations.custom_social_caption_ug;
+      if (document.getElementById('socialProductSelect')?.value === prod.id) {
+        syncSocialCaptionEditor();
+        const preview = document.getElementById('socialPreviewCaption');
+        if (preview) preview.textContent = data.previewCaption;
+      }
+      window.showToast?.(clear ? 'ئاپتوماتىك ئۇسلۇبقا قايتۇرۇلدى.' : 'خاس تېكىست ساقلاندى.', 'success');
+      return true;
+    } catch (error) {
+      window.showToast?.('خاس تېكىستنى ساقلىغىلى بولمىدى.', 'error');
+      return false;
+    } finally {
+      captionSaving = false;
+      const selected = allProducts.find(p => p.id === document.getElementById('socialProductSelect')?.value);
+      for (const id of ['socialCustomCaptionInput', 'btnSaveSocialCaption', 'btnClearSocialCaption']) {
+        const element = document.getElementById(id);
+        if (element) element.disabled = !selected;
+      }
+    }
+  }
+
+  function decodeSocialEntities(value) {
     return String(value || '')
       // Decode common HTML escapes before filtering so encoded contacts cannot survive.
       .replace(/&#(x[0-9a-f]+|\d+);?/gi, (match, code) => {
         const point = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : Number(code);
         return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : ' ';
       })
-      .replace(/&(?:nbsp|amp|lt|gt|quot|apos|period|colon|sol|plus);/gi, entity => ({
+      .replace(/&(?:nbsp|amp|lt|gt|quot|apos|period|colon|sol|plus|dollar|euro|pound|yen);/gi, entity => ({
         '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"',
-        '&apos;': "'", '&period;': '.', '&colon;': ':', '&sol;': '/', '&plus;': '+'
-      })[entity.toLowerCase()])
+        '&apos;': "'", '&period;': '.', '&colon;': ':', '&sol;': '/', '&plus;': '+', '&dollar;': '$', '&euro;': '€', '&pound;': '£', '&yen;': '¥'
+      })[entity.toLowerCase()]);
+  }
+
+  function sanitizeSocialText(value) {
+    return decodeSocialEntities(value)
       .replace(/<[^<>]*>/g, ' ')
       .replace(/\s+/g, ' ')
       // Labeled contacts include short local numbers; remove them before numeric exceptions.
@@ -539,7 +605,7 @@
         flush();
         return result.join('');
       })
-      .replace(/whats\s*app\s*[:：]?/gi, ' ')
+      .replace(/(?:whats\s*app|ۋاتساپ)\s*[:：]?/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -550,20 +616,29 @@
       ? 'تەكلىماكان سۇپىسى' : clean;
   }
 
-  function softenSocialMedicalClaims(text) {
+  const socialClinicalPattern = /ھەيىز|سۈيدۈك|قاننى\s+سۇيۇلدۇرۇپ|قان\s+تومۇرلاردىكى|ئۇيۇشۇپ\s+قالغان|سوزۇلما\s+قۇرۇق\s+يۆتەل|قەۋزىيەت|ئاغرىق(?:ى)?نى\s+پەسەيتىدۇ|كۆز\s+قاراڭغۇلىشىش|قان\s+بېسىم|دىئابېت|قەنت\s+كېسىلى|(?:^|[^\p{L}])راك|يۈرەك\s+كېسىلى|جىگەر\s+كېسىلى|بۆرەك\s+كېسىلى|ئاشقازان\s+يارىسى|ئۆسمە/u;
+
+  function removeSocialClinicalSentences(value) {
+    // Join line breaks within clinical phrases before filtering sentences; preserve other paragraphs.
+    const joined = value.replace(new RegExp(socialClinicalPattern.source, 'gu'), phrase => phrase.replace(/\s+/gu, ' '));
+    return (joined.match(/[^.!?؟؛\n\r\u2028\u2029]+[.!?؟؛]*|[\n\r\u2028\u2029]+/gu) || [])
+      .filter(sentence => !socialClinicalPattern.test(sentence)).join('');
+  }
+
+  function softenSocialMedicalClaims(text, { preserveShortCopy = false, preserveLineBreaks = false } = {}) {
     const fallback = 'ئەنئەنىۋى ئۇسۇلدا تاللانغان ساپ ۋە تەبىئىي مىللىي مەھسۇلات، كۈندىلىك تۇرمۇش ۋە ئاسراش ئۈچۈن ئېسىل تاللانما.';
-    const clinical = /ھەيىز|سۈيدۈك|قاننى سۇيۇلدۇرۇپ|قان تومۇرلاردىكى|ئۇيۇشۇپ قالغان|سوزۇلما قۇرۇق يۆتەل|قەۋزىيەت|ئاغرىقىنى پەسەيتىدۇ|كۆز قاراڭغۇلىشىش/u;
-    const clean = sanitizeSocialText(text);
+    const clinical = socialClinicalPattern;
+    const clean = preserveLineBreaks ? removeSocialClinicalSentences(text) : sanitizeSocialText(text);
     // Remove clinical sentences before substitutions can obscure their meaning.
-    let softened = (clean.match(/[^.!?؟؛]+[.!?؟؛]*/gu) || [])
+    let softened = preserveLineBreaks ? clean : (clean.match(/[^.!?؟؛]+[.!?؟؛]*/gu) || [])
       .filter(sentence => !clinical.test(sentence)).join('');
     softened = softened
-      .replace(/(?:تەبىئىي\s+)?(?:شىپالىق\s+)?خام دورا/gu, 'تەبىئىي ئۆسۈملۈك تەركىبلىرى')
-      .replace(/چاچ چۈشۈشنى توختىتىدۇ/gu, 'چاچنى ئاسراشقا ياردەم بېرىدۇ')
-      .replace(/چاچ چۈشۈشنى توختىتىش/gu, 'چاچنى ئاسراش ۋە قۇۋۋەتلەش')
-      .replace(/تېرە كۆيۈكى ۋە جاراھەتلەرنى ئەسلىگە كەلتۈرۈشكە/gu, 'تېرىنى ئاسراش ۋە يۇمشىتىشقا')
+      .replace(/(?:تەبىئىي\s+)?(?:شىپالىق\s+)?خام\s+دورا/gu, 'تەبىئىي ئۆسۈملۈك تەركىبلىرى')
+      .replace(/چاچ\s+چۈشۈشنى\s+توختىتىدۇ/gu, 'چاچنى ئاسراشقا ياردەم بېرىدۇ')
+      .replace(/چاچ\s+چۈشۈشنى\s+توختىتىش/gu, 'چاچنى ئاسراش ۋە قۇۋۋەتلەش')
+      .replace(/تېرە\s+كۆيۈكى\s+ۋە\s+جاراھەتلەرنى\s+ئەسلىگە\s+كەلتۈرۈشكە/gu, 'تېرىنى ئاسراش ۋە يۇمشىتىشقا')
       .replace(/دورىلىق|دورىلار|دورا/gu, 'تەبىئىي ئۆسۈملۈك')
-      .replace(/تەبىئىي شىپا(?!لىق)/gu, 'تەبىئىي تاللانما')
+      .replace(/تەبىئىي\s+شىپا(?!لىق)/gu, 'تەبىئىي تاللانما')
       .replace(/شىپالىق/gu, 'ئەنئەنىۋى تەبىئىي')
       .replace(/داۋالايدۇ|ساقايتىدۇ/gu, 'ئاسراشقا ياردەم بېرىدۇ')
       .replace(/داۋالاش|ساقايتىش/gu, 'ئاسراش')
@@ -571,10 +646,11 @@
       .replace(/جاراھەت/gu, 'تېرە')
       .replace(/تۈگىتىپ/gu, 'پەسەيتىشكە ياردەم بېرىپ')
       .replace(/كېسەللىكلىرىنى|كېسەللىكنى|كېسەللىك/gu, 'بىئاراملىقنى')
-      .replace(/\s+([،,:؛.!?؟])/gu, '$1')
+      .replace(preserveLineBreaks ? /[ \t]+([،,:؛.!?؟])/gu : /\s+([،,:؛.!?؟])/gu, '$1')
       .replace(/[،,:؛.!?؟]{2,}/gu, match => match.slice(-1))
       .replace(/^[\s،,:؛.!?؟]+|[\s،,:؛]+$/gu, '')
-      .replace(/\s+/gu, ' ').trim();
+      .replace(preserveLineBreaks ? /[ \t]+/gu : /\s+/gu, ' ').trim();
+    if (preserveShortCopy) return softened;
     return !softened || (clinical.test(clean) && softened.length < 20) ? fallback : softened;
   }
 
@@ -612,6 +688,52 @@
     return [...new Set([...tags, categoryTag])].filter(valid).slice(0, 5);
   }
 
+  function stripSocialPrices(value) {
+    return decodeSocialEntities(value)
+      .replace(/(?:\b(?:USD|EUR|TL|TRY|CNY|RMB|GBP|JPY)\b|[₺$€£¥])\s*\p{N}+(?:[.,]\p{N}+)*(?:\s*[-\u2010-\u2015]\s*(?:(?:\b(?:USD|EUR|TL|TRY|CNY|RMB|GBP|JPY)\b|[₺$€£¥])\s*)?\p{N}+(?:[.,]\p{N}+)*)?/giu, ' ')
+      .replace(/\p{N}+(?:[.,]\p{N}+)*(?:\s*[-\u2010-\u2015]\s*\p{N}+(?:[.,]\p{N}+)*)?\s*(?:[₺$€£¥]|(?:TL|TRY|USD|EUR|CNY|RMB|GBP|JPY)\b|دوللار|لىرا|ياۋرو|يۈەن)/giu, ' ')
+      .replace(/(?:ئەسلى\s+)?باھا(?:سى)?(?:\s*[:：]?\s*\p{N}+(?:[.,]\p{N}+)*(?:\s*[-\u2010-\u2015]\s*\p{N}+(?:[.,]\p{N}+)*)?)?/giu, ' ')
+      .replace(/[₺$€£¥]/gu, ' ');
+  }
+
+  function removeSocialMessagingPrompts(value) {
+    return value
+      .replace(/ئۇچۇر\s*\(\s*(?:DM|PM)\s*\)|\b(?:DM|PM|inbox)\b|ئۇچۇر\s+(?:ئەۋەتىڭ|يېزىڭ|قالدۇرۇڭ)|شەخسىي\s+ئۇچۇر|ئالاقىلىشىڭ|بىزگە\s+يېزىڭ/giu, ' ');
+  }
+
+  function cleanSocialCopy(value) {
+    return sanitizeSocialText(removeSocialMessagingPrompts(stripSocialPrices(value)))
+      .replace(/@teklimakancom|#[\p{L}\p{N}_]+/giu, ' ')
+      .replace(/\s+/gu, ' ').trim();
+  }
+
+  // Check numeric runs before splitting lines; retain all unrelated paragraph breaks.
+  function removeMultilineSocialContacts(value) {
+    return removeSocialMessagingPrompts(stripSocialPrices(value))
+      .replace(/\.[ \t]*(?:\r\n|[\n\r\u2028\u2029])[ \t]*(?=[a-z])/giu, '.')
+      .replace(/(?:whats\s*app|ۋاتساپ|تېلېفون|tel|phone)\s*[:：=.,،؛\-]?\s*[+\p{Nd}][\p{Nd}\s()+./\-\u2010-\u2015]*/giu, contact =>
+        (contact.match(/\p{Nd}/gu) || []).length >= 5 ? '' : contact)
+      .replace(/[+\p{Nd}][\p{Nd}\s()./\-\u2010-\u2015]*\p{Nd}/gu, run =>
+        /[\n\r\u2028\u2029]/u.test(run) &&
+        ((/^(?:\+|[0٠۰]{2})/u.test(run) && (run.match(/\p{Nd}/gu) || []).length >= 7) || !sanitizeSocialText(run)) ? '' : run)
+      .replace(/whats\s*app\s*[:：]?/gi, ' ');
+  }
+
+  function formatCustomSocialCaption(rawCaption, product) {
+    if (typeof rawCaption !== 'string' || !rawCaption.trim()) return null;
+    const body = softenSocialMedicalClaims(removeMultilineSocialContacts(rawCaption), {
+      preserveShortCopy: true, preserveLineBreaks: true
+    }).split(/\r\n|[\n\r\u2028\u2029]/u)
+      .map(line => !line.trim() ? '' : (softenSocialMedicalClaims(cleanSocialCopy(line), { preserveShortCopy: true }) || null))
+      .filter(line => line !== null)
+      .join('\n').trim();
+    // Prefer whole words/lines and never leave half of a UTF-16 surrogate pair.
+    const limited = body.length <= 1400 ? body : body.slice(0, 1400)
+      .replace(/[\uD800-\uDBFF]$/u, '').replace(/\s+\S*$/u, '').trim();
+    if (!limited) return null;
+    return `${limited}\n\n@teklimakancom\n\n${buildSocialHashtags(product).join('\n')}`;
+  }
+
   function updateSocialPreview() {
     const prodId = document.getElementById('socialProductSelect')?.value;
     const previewImg = document.getElementById('socialPreviewImage');
@@ -629,7 +751,7 @@
 
     if (previewTitle) previewTitle.textContent = `✨ ${softenSocialMedicalClaims(sanitizeSocialText(prod.translations?.ug?.name || prod.name) || 'تەبىئىي مەھسۇلات')}`;
     if (previewCaption) {
-      previewCaption.textContent = `🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.\n\n@teklimakancom\n\n${buildSocialHashtags(prod).join('\n')}`;
+      previewCaption.textContent = formatCustomSocialCaption(document.getElementById('socialCustomCaptionInput')?.value ?? prod.translations?.custom_social_caption_ug, prod) || `🛒 تەپسىلاتى ۋە نۆۋەتتىكى باھاسى بىيو (Bio) دىكى رەسمىي تور بېكىتىمىزدە.\n\n@teklimakancom\n\n${buildSocialHashtags(prod).join('\n')}`;
     }
     if (previewImg) {
       const normalImage = prod.image || `/api/product-image?id=${encodeURIComponent(prod.id)}`;
@@ -654,12 +776,29 @@
   }
 
   // 11. دەرھال سوسيال مېدىياغا چىقىرىش
+  function isSocialCaptionDirty(prod) {
+    const input = document.getElementById('socialCustomCaptionInput');
+    return Boolean(input && input.value.trim() !== (prod.translations?.custom_social_caption_ug || ''));
+  }
+
   async function handlePublishNow() {
+    if (captionSaving) {
+      const message = 'خاس تېكىست ساقلىنىۋاتىدۇ، بىر سېكۇنت ساقلاڭ.';
+      if (window.showToast) window.showToast(message, 'info');
+      else alert(message);
+      return;
+    }
     const prodId = document.getElementById('socialProductSelect')?.value;
     const prod = prodId ? allProducts.find(p => p.id === prodId) : null;
 
     if (!confirm('بۇ تاۋارنى ھازىرلا Instagram (@teklimakancom) ۋە Facebook سەھىپىسىگە تەڭلا يوللامسىز؟')) {
       return;
+    }
+
+    if (prod && isSocialCaptionDirty(prod)) {
+      if (!await saveSocialCaption(false)) return;
+      // Selection can change while the save request is pending.
+      if (document.getElementById('socialProductSelect')?.value !== prod.id || isSocialCaptionDirty(prod)) return;
     }
 
     const btn = document.getElementById('btnSocialPublishNow');

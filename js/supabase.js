@@ -53,10 +53,15 @@ function mergeProductTranslations(remoteTranslations = {}, localTranslations = {
   const remote = plainObject(remoteTranslations);
   const local = plainObject(localTranslations);
   const translations = { ...remote, ...local };
+  if (Object.prototype.hasOwnProperty.call(remote, 'custom_social_caption_ug')) {
+    translations.custom_social_caption_ug = remote.custom_social_caption_ug;
+  } else {
+    delete translations.custom_social_caption_ug;
+  }
   for (const key of Object.keys(remote)) {
-    if (key === 'tr' || key === 'en' || key === 'share_image_tr' ||
+    if (key === 'tr' || key === 'en' || key === 'share_image_tr' || key === 'custom_social_caption_ug' ||
         /^(system_|last_social_|last_push_)/.test(key) ||
-        (key === 'share_image_ug' && !(typeof local.share_image_ug === 'string' && local.share_image_ug.trim()))) {
+        (key === 'share_image_ug' && !(typeof local[key] === 'string' && local[key].trim()))) {
       translations[key] = remote[key];
     }
   }

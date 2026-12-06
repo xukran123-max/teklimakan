@@ -7,6 +7,20 @@ const vm = require('node:vm');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('translation merge protects saved social captions from stale or empty local data', () => {
+  const { mergeProductTranslations } = require('../js/supabase.js');
+  const remote = { ug: { name: 'ئەسلى' }, custom_social_caption_ug: 'ساقلانغان تېكىست', share_image_ug: 'card.jpg' };
+  for (const local of [{}, { custom_social_caption_ug: '' }, { custom_social_caption_ug: '  ' }, { custom_social_caption_ug: null }, { custom_social_caption_ug: 123 }]) {
+    assert.equal(mergeProductTranslations(remote, local).custom_social_caption_ug, remote.custom_social_caption_ug);
+  }
+  assert.equal(mergeProductTranslations(remote, { custom_social_caption_ug: 'كونا تېكىست' }).custom_social_caption_ug, remote.custom_social_caption_ug);
+  for (const value of ['', null, undefined]) {
+    assert.equal(mergeProductTranslations({ custom_social_caption_ug: value }, { custom_social_caption_ug: 'كونا تېكىست' }).custom_social_caption_ug, value);
+  }
+  assert.equal(remote.custom_social_caption_ug, 'ساقلانغان تېكىست');
+  assert.equal(Object.hasOwn(mergeProductTranslations({}, { custom_social_caption_ug: 'stale' }), 'custom_social_caption_ug'), false);
+});
+
 function cloud(remote = {}, options = {}) {
   const calls = [];
   const warnings = [];
@@ -111,6 +125,7 @@ test('upsertProduct preserves remote translations and server metadata against om
   const remote = {
     tr: { name: 'remote tr' }, en: { name: 'remote en' },
     share_image_tr: 'remote-tr.webp', share_image_ug: 'remote-ug.webp',
+    custom_social_caption_ug: 'يېڭى ساقلانغان تېكىست',
     system_social_settings: { enabled: true }, system_social_history: ['posted'],
     system_auto_push_paused: true, system_future_key: { value: 1 },
     last_social_posted_date: '2026-12-06', last_push_at: 'today',

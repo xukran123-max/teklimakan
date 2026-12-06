@@ -9,6 +9,280 @@ const root = path.resolve(__dirname, '..');
 const { dailyQuotaState } = require('../js/admin-social.js');
 const product = { id: 'PRD-TEST', name: 'سىناق تاۋار', price: 850, old_price: 1200, stock: 1, image: 'images/test.jpg' };
 
+test('custom caption backend and preview remove multiline contacts, prices, prompts, clinical claims and inline footer tokens', () => {
+  const { meta } = setup();
+  const browser = { module: { exports: {} } };
+  const source = fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8');
+  vm.runInNewContext(source.replace('module.exports = { dailyQuotaState };', 'module.exports = { formatCustomSocialCaption };'), browser);
+  const cases = [
+    ...['850-900 TL', 'USD 850-900', '850–900 TL', 'باھا: 850', 'باھاسى: 850',
+      'باھا 850-900', '₺850-900', '$10 - $20', 'USD 850–USD 900',
+      'ئاغرىقنى پەسەيتىدۇ', 'ئاغرىقىنى پەسەيتىدۇ',
+      '+90\n555.07\n16031', '0090\n555.07\n16031',
+      'example.\ncom', 'teklimakan.\ncom']
+      .map(text => [`ساپ تاللانما\n${text}`, 'ساپ تاللانما']),
+    ...['500g', '1kg', '25ml', '%100', '2-3 دانە', '+90\n12.34', '00\n12.34']
+      .map(text => [`ساپ تاللانما\n${text}`, `ساپ تاللانما\n${text}`]),
+    ['چاچ\nچۈشۈشنى توختىتىدۇ', 'چاچنى ئاسراشقا ياردەم بېرىدۇ'],
+    ['چاچ\nچۈشۈشنى\nتوختىتىش', 'چاچنى ئاسراش ۋە قۇۋۋەتلەش'],
+    ['تېرە\nكۆيۈكى\nۋە\nجاراھەتلەرنى\nئەسلىگە\nكەلتۈرۈشكە', 'تېرىنى ئاسراش ۋە يۇمشىتىشقا'],
+    ['تەبىئىي\nشىپا', 'تەبىئىي تاللانما'],
+    ['تەبىئىي\nشىپالىق\nخام\nدورا', 'تەبىئىي ئۆسۈملۈك تەركىبلىرى'],
+    ['ساپ تاللانما\n\nچاچ\nچۈشۈشنى توختىتىدۇ\n\nئېسىل تاللانما', 'ساپ تاللانما\n\nچاچنى ئاسراشقا ياردەم بېرىدۇ\n\nئېسىل تاللانما'],
+    ['ساپ\t تاللانما\n\nئېسىل\t تاللانما', 'ساپ تاللانما\n\nئېسىل تاللانما'],
+    ...['Whats\nApp', 'Whats\nApp:', '¥850', '&yen;850', '£20', '&pound;20',
+      'CNY 100', 'RMB 100', 'GBP 20', 'JPY 850', '100 CNY', '100 RMB', '20 GBP', '850 JPY']
+      .map(text => [`ساپ تاللانما ${text}`, 'ساپ تاللانما']),
+    ...['ئۇچۇر\nئەۋەتىڭ', 'ئۇچۇر\nيېزىڭ', 'ئۇچۇر\nقالدۇرۇڭ', 'شەخسىي\nئۇچۇر', 'بىزگە\nيېزىڭ',
+      'قان\nبېسىمىنى تۆۋەنلىتىدۇ', 'قەنت\nكېسىلى', 'يۈرەك\nكېسىلى', 'جىگەر\nكېسىلى', 'بۆرەك\nكېسىلى', 'ئاشقازان\nيارىسى',
+      'تېلېفون:\n12345'].map(text => [`ساپ تاللانما\n${text}`, 'ساپ تاللانما']),
+    ...['&#36;850', '&#x24;850', '&dollar;850', '&euro;850', 'USD&nbsp;850',
+      'WhatsApp&plus;90\n555 071\n6031', 'تېلېفون&colon;\n12345', 'example&period;com',
+      'https&colon;&sol;&sol;example.com'].map(text => [`ساپ تاللانما ${text}`, 'ساپ تاللانما']),
+    ['ساپ تاللانما\n\nقان\nبېسىمىنى تۆۋەنلىتىدۇ.\n\nئېسىل تاللانما', 'ساپ تاللانما\n\n\n\nئېسىل تاللانما'],
+    ['ساپ تاللانما\nWhatsApp +90\n555 071\n6031', 'ساپ تاللانما'],
+    ['ساپ تاللانما\n+90\n555\n071\n6031', 'ساپ تاللانما'],
+    ['ساپ تاللانما\n\nئېسىل تاللانما', 'ساپ تاللانما\n\nئېسىل تاللانما'],
+    ['ساپ تاللانما @TeKlimakanCom #تەكلىماكان_سودا_تورى #خاس', 'ساپ تاللانما'],
+    ['ساپ تاللانما 500g 1kg 25ml %100 USD 850 850 دوللار 500 لىرا ئۇچۇر ئەۋەتىڭ', 'ساپ تاللانما 500g 1kg 25ml %100'],
+    ...['EUR 40', 'TL 500', 'TRY 500', '₺850', '$25', '200 ياۋرو', '850 يۈەن', 'باھاسى: USD 850', 'باھاسى 850 دوللار', 'DM', 'PM', 'inbox', 'ئۇچۇر يېزىڭ', 'ئۇچۇر قالدۇرۇڭ', 'شەخسىي ئۇچۇر', 'ئالاقىلىشىڭ', 'بىزگە يېزىڭ'].map(text => [`ساپ تاللانما ${text}`, 'ساپ تاللانما']),
+    ...['قان بېسىمىنى تۆۋەنلىتىدۇ', 'دىئابېتنى داۋالايدۇ', 'قەنت كېسىلى', 'راك', 'يۈرەك كېسىلى', 'جىگەر كېسىلى', 'بۆرەك كېسىلى', 'ئاشقازان يارىسى', 'ئۆسمە'].map(text => [`${text}. ساپ تاللانما`, 'ساپ تاللانما'])
+  ];
+  for (const [raw, body] of cases) {
+    const expected = `${body}\n\n@teklimakancom\n\n${meta.buildSocialHashtags(product).join('\n')}`;
+    assert.equal(meta.formatCustomSocialCaption(raw, product), expected, raw);
+    assert.equal(browser.module.exports.formatCustomSocialCaption(raw, product), expected, raw);
+    assert.equal((expected.match(/@teklimakancom/giu) || []).length, 1);
+    assert.equal((expected.match(/#تەكلىماكان_سودا_تورى/gu) || []).length, 1);
+  }
+});
+
+test('admin publishing blocks pending saves, saves dirty previews first and aborts failed saves', async () => {
+  const ids = ['socialProductSelect', 'socialCustomCaptionInput', 'btnSaveSocialCaption', 'btnClearSocialCaption', 'socialPreviewCaption', 'btnSocialPublishNow'];
+  const elements = Object.fromEntries(ids.map(id => [id, { value: '', listeners: {}, addEventListener(event, fn) { this.listeners[event] = fn; } }]));
+  const item = { ...product, translations: { custom_social_caption_ug: 'ساپ تاللانما' } };
+  const requests = [], toasts = [];
+  let ready, releaseSave, failSave = false;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8'), {
+    window: { showToast: (...args) => toasts.push(args) }, console, confirm: () => true,
+    alert: message => { throw new Error(message); },
+    document: { addEventListener(event, fn) { ready = fn; }, getElementById: id => elements[id] || null, querySelectorAll: () => [] },
+    fetch: async (url, options = {}) => {
+      if (url.includes('supabase.co')) return { ok: true, json: async () => [structuredClone(item)] };
+      if (!options.method) return { ok: true, json: async () => ({ success: true }) };
+      const body = JSON.parse(options.body); requests.push(body);
+      if (body.action === 'save_product_caption') {
+        await new Promise(resolve => { releaseSave = resolve; });
+        return { ok: !failSave, json: async () => ({ success: !failSave, savedCaption: body.caption.trim(), hasCustomCaption: Boolean(body.caption.trim()), previewCaption: body.caption.trim() }) };
+      }
+      return { ok: true, json: async () => ({ success: true }) };
+    }
+  });
+  ready(); await new Promise(resolve => setImmediate(resolve));
+  elements.socialProductSelect.value = item.id;
+  elements.socialProductSelect.listeners.change();
+  const input = elements.socialCustomCaptionInput;
+  const publish = elements.btnSocialPublishNow.listeners.click;
+  input.value = 'يېڭى تاللانما'; input.listeners.input();
+  const saving = elements.btnSaveSocialCaption.listeners.click();
+  await publish();
+  assert.equal(requests.length, 1);
+  assert.equal(toasts.at(-1)[0], 'خاس تېكىست ساقلىنىۋاتىدۇ، بىر سېكۇنت ساقلاڭ.');
+  releaseSave(); await saving;
+  input.value = 'يەنە يېڭى تاللانما'; input.listeners.input();
+  const publishing = publish();
+  assert.equal(requests.at(-1).action, 'save_product_caption');
+  assert.equal(requests.filter(r => r.action === 'publish_now').length, 0);
+  releaseSave(); await publishing;
+  assert.deepEqual(requests.slice(-2).map(r => r.action), ['save_product_caption', 'publish_now']);
+  assert.equal(requests.at(-1).product.translations.custom_social_caption_ug, input.value);
+  const count = requests.length;
+  await publish();
+  assert.equal(requests.length, count + 1);
+  assert.equal(requests.at(-1).action, 'publish_now');
+  failSave = true; input.value = 'ساقلانمىغان'; input.listeners.input();
+  const failed = publish(); releaseSave(); await failed;
+  assert.equal(requests.at(-1).action, 'save_product_caption');
+  assert.equal(requests.filter(r => r.action === 'publish_now').length, 2);
+  assert.equal(input.value, 'ساقلانمىغان');
+});
+
+test('custom captions retain natural short lines, soften claims and append one safe footer', () => {
+  const { meta } = setup();
+  const caption = meta.formatCustomSocialCaption('  ساپ تاللانما\r\nقەۋزىيەت. ياخشى!\nچاچ چۈشۈشنى توختىتىدۇ\n@teklimakancom\n#خاس #تاۋار\n', product);
+  assert.equal(caption, `ساپ تاللانما\nياخشى!\nچاچنى ئاسراشقا ياردەم بېرىدۇ\n\n@teklimakancom\n\n${meta.buildSocialHashtags(product).join('\n')}`);
+  assertSocialHashtags(caption);
+  for (const raw of [null, undefined, 12, {}, '', '  ', 'قەۋزىيەت.', '@teklimakancom\n#خاس', 'https://example.com\nWhatsApp +90 555 071 6031\n850 TL\nئۇچۇر (DM)']) {
+    assert.equal(meta.formatCustomSocialCaption(raw, product), null, String(raw));
+  }
+  for (const contact of ['https://example.com', 'www.example.org', 'example.tr', '0555/160/9999', 'تېلېفون: 12345', 'WhatsApp', 'ۋاتساپ', '&#104;ttps://example.net', '850 TL', '€850', 'باھاسى: 850', 'DM']) {
+    assert.equal(meta.formatCustomSocialCaption(`ساپ تاللانما ${contact}`, product), meta.formatCustomSocialCaption('ساپ تاللانما', product), contact);
+  }
+  for (const text of ['ساپ '.repeat(500), 'س'.repeat(1600), 'س'.repeat(1399) + '🌿🌿']) {
+    const body = meta.formatCustomSocialCaption(text, product).split('\n\n@')[0];
+    assert.ok(body.length <= 1400);
+    assert.ok(body.isWellFormed());
+    assert.equal(body, body.trim());
+  }
+});
+
+test('save_product_caption saves and clears only the custom translation key', async () => {
+  const neighbors = { ug: { name: 'ئەسلى نام' }, tr: { name: 'remote' }, en: { name: 'remote' }, system_social_settings: { postTime: '20:00' }, system_other: true, share_image_ug: 'card.jpg', share_image_tr: 'other.jpg', last_social_posted_at: 'old', last_push_date: 'old' };
+  const ctx = setup({ products: [{ ...product, translations: neighbors }] });
+  for (const caption of ['  ساپ تاللانما  ', '', null, undefined, 'قەۋزىيەت.']) {
+    const res = await ctx.request('POST', { action: 'save_product_caption', productId: product.id, caption });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.data.success, true);
+    const trimmed = (caption ?? '').trim();
+    assert.equal(res.data.productId, product.id);
+    assert.equal(res.data.savedCaption, trimmed);
+    assert.equal(res.data.hasCustomCaption, Boolean(trimmed));
+    const translations = JSON.parse(JSON.stringify(ctx.rows[0].translations));
+    if (trimmed) assert.equal(translations.custom_social_caption_ug, trimmed);
+    else assert.equal(Object.hasOwn(translations, 'custom_social_caption_ug'), false);
+    delete translations.custom_social_caption_ug;
+    assert.deepEqual(translations, neighbors);
+    const updated = ctx.rows[0];
+    assert.equal(res.data.previewCaption, ctx.meta.formatCustomSocialCaption(trimmed, updated) || ctx.meta.generateSocialCaption(updated));
+    assert.deepEqual(Object.keys(JSON.parse(ctx.calls.filter(c => c.method === 'PATCH').at(-1).body)), ['translations']);
+  }
+});
+
+test('caption saves retry concurrent translations and preserve the latest language and system keys', async () => {
+  for (const caption of ['ساپ تاللانما', '']) {
+    let attempts = 0;
+    const ctx = setup({ products: [{ ...product, translations: { ug: { name: 'ئەسلى' }, custom_social_caption_ug: 'old' } }],
+      beforeCaptionPatch(row) {
+        if (++attempts === 1) row.translations = { ...row.translations, tr: { name: 'concurrent' }, system_future_key: { enabled: true } };
+      } });
+    const result = await ctx.meta.saveProductCustomSocialCaption(product.id, caption);
+    assert.equal(attempts, 2);
+    assert.equal(ctx.calls.filter(call => call.url.includes('&select=id,name,brand,category,description,translations')).length, 2);
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.rows[0].translations)), {
+      ug: { name: 'ئەسلى' }, tr: { name: 'concurrent' }, system_future_key: { enabled: true },
+      ...(caption ? { custom_social_caption_ug: caption } : {})
+    });
+    assert.equal(result.hasCustomCaption, Boolean(caption));
+  }
+});
+
+test('caption saves stop after three conflicts with 409 and preserve competing writes', async () => {
+  let attempts = 0;
+  const ctx = setup({ beforeCaptionPatch(row) { row.translations = { system_revision: ++attempts }; } });
+  await assert.rejects(ctx.meta.saveProductCustomSocialCaption(product.id, 'ساپ تاللانما'), error => {
+    assert.equal(error.statusCode, 409);
+    assert.equal(error.message, 'مەھسۇلات مەلۇماتى باشقا يەردە تەڭلا يېڭىلانغان، قايتا سىناپ بېقىڭ.');
+    return true;
+  });
+  assert.equal(attempts, 3);
+  assert.deepEqual(ctx.rows[0].translations, { system_revision: 3 });
+});
+
+test('save_product_caption rejects invalid data before fetching and reports upstream failures', async () => {
+  for (const productId of [undefined, null, 12, '', 'a', 'a'.repeat(65), 'p&x', 'p/x', 'p\n']) {
+    const ctx = setup();
+    assert.equal((await ctx.request('POST', { action: 'save_product_caption', productId, caption: '' })).statusCode, 400);
+    assert.equal(ctx.calls.length, 0);
+  }
+  for (const caption of [123, {}, [], 'س'.repeat(1501)]) {
+    const ctx = setup();
+    assert.equal((await ctx.request('POST', { action: 'save_product_caption', productId: product.id, caption })).statusCode, 400);
+    assert.equal(ctx.calls.length, 0);
+  }
+  for (const [options, status] of [[{ missing: true }, 404], [{ failRead: true }, 502], [{ failPatch: true }, 502]]) {
+    const ctx = setup(options);
+    const res = await ctx.request('POST', { action: 'save_product_caption', productId: product.id, caption: 'ساپ تاللانما' });
+    assert.equal(res.statusCode, status);
+    assert.equal(res.data.success, false);
+    if (!options.failPatch) assert.ok(ctx.calls.every(c => c.method !== 'PATCH'));
+  }
+  const ctx = setup();
+  assert.equal((await ctx.meta.saveProductCustomSocialCaption(product.id, '  ' + 'س'.repeat(1500) + '  ')).savedCaption.length, 1500);
+});
+
+test('automatic and dry-run publishing use saved captions and empty bodies fall back', async () => {
+  for (const dryRun of [false, true]) {
+    for (const raw of ['ساپ تاللانما', '', '  ', 'قەۋزىيەت.\nhttps://example.com', '@teklimakancom\n#خاس']) {
+      const item = { ...product, translations: { custom_social_caption_ug: raw } };
+      const sent = [];
+      const ctx = setup({ products: [item], graphRequest: async (url, options) => {
+        sent.push(JSON.parse(options.body).caption);
+        return { ok: true, json: async () => ({ id: 'photo', post_id: 'post' }) };
+      } });
+      const result = await ctx.meta.publishToSocialChannels({ dryRun });
+      const expected = ctx.meta.formatCustomSocialCaption(raw, item) || ctx.meta.generateSocialCaption(item);
+      assert.equal(result.success, true);
+      if (dryRun) { assert.equal(result.caption, expected); assert.equal(sent.length, 0); }
+      else assert.deepEqual(sent, [expected]);
+    }
+  }
+  const ctx = setup();
+  const result = await ctx.meta.publishToSocialChannels({ product: { ...product, translations: { custom_social_caption_ug: 'ساپ تاللانما' } }, customCaption: 'explicit override', dryRun: true });
+  assert.equal(result.caption, 'explicit override');
+});
+
+test('admin browser IIFE loads, previews, saves and clears per-product custom captions', async () => {
+  const html = fs.readFileSync(path.join(root, 'seidiye.html'), 'utf8');
+  const editor = html.slice(html.indexOf('<label for="socialCustomCaptionInput"'), html.indexOf('id="btnSocialPublishNow"'));
+  assert.match(editor, /id="socialCustomCaptionInput" rows="4" maxlength="1500" dir="rtl" disabled/);
+  assert.match(editor, /font: inherit; line-height: 1\.8; text-align: right/);
+  for (const label of ['ئاپتوماتىك 6 خىل ئۇسلۇب', 'خاس تېكىستنى ساقلاش', 'ئاپتوماتىكقا قايتۇرۇش']) assert.ok(editor.includes(label));
+  assert.doesNotMatch(editor, /\?{2,}|\uFFFD/);
+  assert.match(html, /js\/admin-social\.js\?v=20261206_v2/);
+  for (const file of ['seidiye.html', 'index.html']) assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /js\/supabase\.js\?v=20261206_v2/);
+  const { meta } = setup();
+  const item = { ...product, translations: { custom_social_caption_ug: 'ساپ تاللانما', en: { name: 'remote' } } };
+  const ids = ['socialProductSelect', 'socialCustomCaptionInput', 'btnSaveSocialCaption', 'btnClearSocialCaption', 'socialCaptionModeBadge', 'socialPreviewCaption'];
+  const elements = Object.fromEntries(ids.map(id => [id, { value: '', disabled: false, textContent: '', listeners: {}, addEventListener(event, callback) { this.listeners[event] = callback; } }]));
+  const sent = [], toasts = [];
+  let ready, failSave = false;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8'), {
+    window: { showToast: (...args) => toasts.push(args) }, console,
+    document: { addEventListener(event, fn) { ready = fn; }, getElementById: id => elements[id] || null, querySelectorAll: () => [] },
+    fetch: async (url, options = {}) => {
+      if (url.includes('supabase.co')) return { ok: true, json: async () => [structuredClone(item)] };
+      if (!options.method) return { ok: true, json: async () => ({ success: true }) };
+      const body = JSON.parse(options.body); sent.push(body);
+      const savedCaption = body.caption.trim();
+      return { ok: !failSave, json: async () => ({ success: !failSave, savedCaption, hasCustomCaption: Boolean(savedCaption), previewCaption: meta.formatCustomSocialCaption(savedCaption, item) || meta.generateSocialCaption(item) }) };
+    }
+  });
+  ready();
+  await new Promise(resolve => setImmediate(resolve));
+  const select = elements.socialProductSelect, input = elements.socialCustomCaptionInput;
+  assert.equal(input.disabled, true);
+  select.value = product.id;
+  select.listeners.change();
+  assert.equal(input.value, 'ساپ تاللانما');
+  assert.equal(input.disabled, false);
+  assert.equal(elements.socialCaptionModeBadge.textContent, 'خاس تېكىست ساقلانغان');
+  assert.equal(elements.socialPreviewCaption.textContent, meta.formatCustomSocialCaption(input.value, item));
+  input.value = 'ياخشى!\nقەۋزىيەت.\nhttps://example.com\n850 TL';
+  input.listeners.input();
+  assert.equal(elements.socialPreviewCaption.textContent, meta.formatCustomSocialCaption(input.value, item));
+  await elements.btnSaveSocialCaption.listeners.click();
+  assert.deepEqual(sent[0], { action: 'save_product_caption', productId: product.id, caption: input.value });
+  const saved = input.value;
+  select.value = ''; select.listeners.change();
+  assert.equal(input.disabled, true);
+  assert.equal(elements.btnSaveSocialCaption.disabled, true);
+  select.value = product.id; select.listeners.change();
+  assert.equal(input.value, saved);
+  await elements.btnClearSocialCaption.listeners.click();
+  assert.equal(sent.at(-1).caption, '');
+  assert.equal(input.value, '');
+  assert.equal(elements.socialCaptionModeBadge.textContent, 'ئاپتوماتىك 6 خىل ئۇسلۇب');
+  assert.equal(elements.socialPreviewCaption.textContent, meta.generateSocialCaption(item));
+  select.value = ''; select.listeners.change(); select.value = product.id; select.listeners.change();
+  assert.equal(input.value, '');
+  failSave = true; input.value = 'ساقلانمىغان';
+  await elements.btnSaveSocialCaption.listeners.click();
+  assert.equal(toasts.at(-1)[1], 'error');
+  assert.equal(input.disabled, false);
+  select.listeners.change(); assert.equal(input.value, '');
+  assert.equal(toasts.filter(t => t[1] === 'success').length, 2);
+});
+
 test('admin daily quota prioritizes sent today over pause and empty days', () => {
   const data = { sentToday: true, record: { product_name: product.name }, settings: { autoPostPaused: true, postDays: [] } };
   assert.deepEqual(dailyQuotaState(data), {
@@ -111,7 +385,7 @@ test('admin browser IIFE renders all daily quota states through existing status 
 // Isolated modules: no real credentials, filesystem writes, or network access.
 function setup({ stored = {}, readOnly = true, failRead = false, failPatch = false, missing = false,
   history = [], products = [product], staticLocal = false, staticRemote = false,
-  graphRequest, telegramRequest, envOverrides = {} } = {}) {
+  graphRequest, telegramRequest, beforeCaptionPatch, envOverrides = {} } = {}) {
   let translations = { ug: { name: 'ساقلىنىدىغان نام' }, system_auto_push_paused: true, system_social_settings: stored, system_social_history: history };
   const rows = structuredClone(products);
   const calls = [];
@@ -148,10 +422,26 @@ function setup({ stored = {}, readOnly = true, failRead = false, failPatch = fal
       }
       return { ok: !failRead, json: async () => missing ? [] : [{ translations }] };
     }
+    if (url.includes('&select=id,name,brand,category,description,translations')) {
+      const id = decodeURIComponent(url.split('id=eq.')[1].split('&')[0]);
+      return { ok: !failRead, json: async () => missing ? [] : structuredClone(rows.filter(p => p.id === id)) };
+    }
     if (url.includes('/products?select=')) return { ok: true, json: async () => rows };
-    const row = rows.find(p => url.endsWith(`/products?id=eq.${encodeURIComponent(p.id)}`));
+    const query = new URL(url).searchParams;
+    const row = rows.find(p => query.get('id') === `eq.${p.id}`);
     assert.ok(row, `Unexpected Supabase request: ${url}`);
     if (options.method === 'PATCH') {
+      if (query.has('translations')) {
+        assert.equal(options.headers.Prefer, 'return=representation');
+        assert.equal(query.get('select'), 'id');
+        if (beforeCaptionPatch) beforeCaptionPatch(row);
+        const condition = query.get('translations');
+        const matches = condition === 'is.null' ? row.translations == null
+          : condition.startsWith('eq.') && JSON.stringify(row.translations) === condition.slice(3);
+        if (!matches) return { ok: true, json: async () => [] };
+        if (!failPatch) row.translations = JSON.parse(options.body).translations;
+        return { ok: !failPatch, json: async () => [{ id: row.id }] };
+      }
       if (!failPatch) row.translations = JSON.parse(options.body).translations;
       return { ok: !failPatch };
     }
@@ -969,11 +1259,11 @@ test('sanitizer scans long words and malformed tokens in linear time', () => {
 
 test('admin preview and static placeholder omit prices, DM and contacts', () => {
   const source = fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8');
-  const helper = source.slice(source.indexOf('  function sanitizeSocialText('), source.indexOf('  // 11.'));
+  const helper = source.slice(source.indexOf('  function decodeSocialEntities('), source.indexOf('  // 11.'));
   // The browser cannot import the server module; keep both implementations identical.
   const server = fs.readFileSync(path.join(root, 'lib/meta-service.js'), 'utf8');
-  assert.equal(helper.slice(0, helper.indexOf('  function updateSocialPreview()')).replace(/^  /gm, ''),
-    server.slice(server.indexOf('function sanitizeSocialText('), server.indexOf('function generateSocialCaption(')));
+  assert.equal(helper.slice(0, helper.indexOf('  function updateSocialPreview()')).replace(/^  /gm, '').trimEnd(),
+    server.slice(server.indexOf('function decodeSocialEntities('), server.indexOf('function generateSocialCaption(')).trimEnd());
   const select = { value: '' };
   const caption = { textContent: '' };
   const title = { textContent: '' };

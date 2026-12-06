@@ -19,7 +19,70 @@
     return `${dayText}؛ سائەت ${s.postTime || '19:30'} (ئىستانبۇل ۋاقتى).`;
   }
 
-  document.addEventListener('DOMContentLoaded', initAdminSocial);
+  function socialTodayDay(today, now) {
+    if (typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today)) {
+      const date = new Date(`${today}T12:00:00Z`);
+      if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === today) {
+        return date.getUTCDay();
+      }
+    }
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Europe/Istanbul', weekday: 'short'
+    }).format(now);
+    return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday);
+  }
+
+  function dailyQuotaState(data, now = new Date()) {
+    const s = data.settings || {};
+    if (data.sentToday === true) {
+      return {
+        badge: '<i class="fas fa-check-circle"></i> 1/1 (بۈگۈن چىقتى)',
+        text: `مەھسۇلات: ${data.record?.product_name || 'ئېلان قىلىندى'}`,
+        background: '#dcfce7', color: '#15803d'
+      };
+    }
+    if (Boolean(s.autoPostPaused)) {
+      return {
+        badge: '<i class="fas fa-pause-circle"></i> ۋاقىتلىق توختىتىلدى',
+        text: 'ئاپتوماتىك يوللاش ۋاقىتلىق توختىتىلغان',
+        background: '#fef3c7', color: '#b45309'
+      };
+    }
+    if (Array.isArray(s.postDays) && s.postDays.length === 0) {
+      return {
+        badge: '<i class="fas fa-calendar-times"></i> كۈن تاللانمىغان',
+        text: 'ھېچقانداق يوللاش كۈنى تاللانمىغان',
+        background: '#f1f5f9', color: '#475569'
+      };
+    }
+    const postDays = s.postDays || socialDayOrder;
+    const todayDay = socialTodayDay(data.today, now);
+    const postTime = s.postTime || '19:30';
+    if (!postDays.includes(String(todayDay))) {
+      let nextDayName = '';
+      for (let offset = 1; offset <= 7; offset++) {
+        const day = String((todayDay + offset) % 7);
+        if (postDays.includes(day)) {
+          nextDayName = socialDayNames[day];
+          break;
+        }
+      }
+      return {
+        badge: '<i class="fas fa-calendar-minus"></i> بۈگۈن دەم ئېلىش كۈنى',
+        text: `كېيىنكى نۆۋەت: ${nextDayName} سائەت ${postTime}`,
+        background: '#f1f5f9', color: '#475569'
+      };
+    }
+    return {
+      badge: '<i class="fas fa-clock"></i> 0/1 (تېخى چىقمىدى)',
+      text: `بۈگۈن سائەت ${postTime} دە ئاپتوماتىك چىقىدۇ`,
+      background: '#eff6ff', color: '#1d4ed8'
+    };
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', initAdminSocial);
+  }
 
   function initAdminSocial() {
     bindSocialEvents();
@@ -145,19 +208,13 @@
     // كۈندىلىك پۇش ھالىتى
     const quotaBadge = document.getElementById('socialQuotaBadge');
     const quotaText = document.getElementById('socialQuotaText');
+    const quota = dailyQuotaState(data);
     if (quotaBadge) {
-      if (data.sentToday) {
-        quotaBadge.innerHTML = `<i class="fas fa-check-circle"></i> 1/1 (بۈگۈن چىقتى)`;
-        quotaBadge.style.background = '#dcfce7';
-        quotaBadge.style.color = '#15803d';
-        if (quotaText) quotaText.textContent = `مەھسۇلات: ${data.record?.product_name || 'ئېلان قىلىندى'}`;
-      } else {
-        quotaBadge.innerHTML = `<i class="fas fa-clock"></i> 0/1 (تېخى چىقمىدى)`;
-        quotaBadge.style.background = '#eff6ff';
-        quotaBadge.style.color = '#1d4ed8';
-        if (quotaText) quotaText.textContent = `سائەت ${s.postTime || '19:30'} دە ئاپتوماتىك چىقىدۇ`;
-      }
+      quotaBadge.innerHTML = quota.badge;
+      quotaBadge.style.background = quota.background;
+      quotaBadge.style.color = quota.color;
     }
+    if (quotaText) quotaText.textContent = quota.text;
 
     // Master Toggle كۇنۇپكىسى
     const btnToggle = document.getElementById('btnToggleAutoSocial');
@@ -637,5 +694,10 @@
     }
   }
 
-  window.loadSocialStatus = loadSocialStatus;
+  if (typeof window !== 'undefined') {
+    window.loadSocialStatus = loadSocialStatus;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { dailyQuotaState };
+  }
 })();

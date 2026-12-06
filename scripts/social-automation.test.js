@@ -6,7 +6,107 @@ const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
 
 const root = path.resolve(__dirname, '..');
+const { dailyQuotaState } = require('../js/admin-social.js');
 const product = { id: 'PRD-TEST', name: 'سىناق تاۋار', price: 850, old_price: 1200, stock: 1, image: 'images/test.jpg' };
+
+test('admin daily quota prioritizes sent today over pause and empty days', () => {
+  const data = { sentToday: true, record: { product_name: product.name }, settings: { autoPostPaused: true, postDays: [] } };
+  assert.deepEqual(dailyQuotaState(data), {
+    badge: '<i class="fas fa-check-circle"></i> 1/1 (بۈگۈن چىقتى)',
+    text: `مەھسۇلات: ${product.name}`, background: '#dcfce7', color: '#15803d'
+  });
+  assert.equal(dailyQuotaState({ sentToday: true }).text, 'مەھسۇلات: ئېلان قىلىندى');
+});
+
+test('admin daily quota shows paused before checking empty days', () => {
+  assert.deepEqual(dailyQuotaState({ settings: { autoPostPaused: true, postDays: [] } }), {
+    badge: '<i class="fas fa-pause-circle"></i> ۋاقىتلىق توختىتىلدى',
+    text: 'ئاپتوماتىك يوللاش ۋاقىتلىق توختىتىلغان', background: '#fef3c7', color: '#b45309'
+  });
+});
+
+test('admin daily quota shows no selected days', () => {
+  assert.deepEqual(dailyQuotaState({ settings: { postDays: [] } }), {
+    badge: '<i class="fas fa-calendar-times"></i> كۈن تاللانمىغان',
+    text: 'ھېچقانداق يوللاش كۈنى تاللانمىغان', background: '#f1f5f9', color: '#475569'
+  });
+});
+
+test('admin daily quota finds Tuesday after Sunday and Saturday after Friday', () => {
+  const settings = { postDays: ['2', '4', '6'] };
+  const now = new Date('2026-12-05T12:00:00Z');
+  assert.deepEqual(dailyQuotaState({ today: '2026-12-06', settings }, now), {
+    badge: '<i class="fas fa-calendar-minus"></i> بۈگۈن دەم ئېلىش كۈنى',
+    text: 'كېيىنكى نۆۋەت: سەيشەنبە سائەت 19:30', background: '#f1f5f9', color: '#475569'
+  });
+  assert.equal(dailyQuotaState({ today: '2026-12-04', settings }, now).text,
+    'كېيىنكى نۆۋەت: شەنبە سائەت 19:30');
+  assert.equal(dailyQuotaState({ today: '2026-12-06', settings: { ...settings, postTime: '20:00' } }, now).text,
+    'كېيىنكى نۆۋەت: سەيشەنبە سائەت 20:00');
+});
+
+test('admin daily quota shows active Saturday and honors custom times', () => {
+  const data = { today: '2026-12-05', settings: { postDays: ['2', '4', '6'] } };
+  const now = new Date('2026-12-06T12:00:00Z');
+  assert.deepEqual(dailyQuotaState(data, now), {
+    badge: '<i class="fas fa-clock"></i> 0/1 (تېخى چىقمىدى)',
+    text: 'بۈگۈن سائەت 19:30 دە ئاپتوماتىك چىقىدۇ', background: '#eff6ff', color: '#1d4ed8'
+  });
+  assert.equal(dailyQuotaState({ ...data, settings: { ...data.settings, postTime: '20:00' } }, now).text,
+    'بۈگۈن سائەت 20:00 دە ئاپتوماتىك چىقىدۇ');
+});
+
+test('admin daily quota defaults missing days to every day and requires strict sent boolean', () => {
+  const now = new Date('2026-12-06T12:00:00Z');
+  for (const settings of [undefined, {}, { postDays: undefined }]) {
+    assert.equal(dailyQuotaState({ settings, sentToday: 'true' }, now).text,
+      'بۈگۈن سائەت 19:30 دە ئاپتوماتىك چىقىدۇ');
+  }
+  assert.equal(dailyQuotaState({ settings: { autoPostPaused: 1 } }, now).text,
+    'ئاپتوماتىك يوللاش ۋاقىتلىق توختىتىلغان');
+});
+
+test('admin daily quota falls back to Istanbul weekday for missing or invalid dates', () => {
+  // UTC Saturday is already Sunday in Istanbul; invalid calendar dates must not roll over.
+  const now = new Date('2026-12-05T22:30:00Z');
+  for (const today of [undefined, null, '', 'invalid', '2026-12-5', '2026-13-01', '2026-02-30']) {
+    assert.equal(dailyQuotaState({ today, settings: { postDays: ['2', '4', '6'] } }, now).text,
+      'كېيىنكى نۆۋەت: سەيشەنبە سائەت 19:30');
+  }
+});
+
+test('admin browser IIFE renders all daily quota states through existing status loader', async () => {
+  const elements = {
+    socialQuotaBadge: { innerHTML: '', style: {} },
+    socialQuotaText: { textContent: '' }
+  };
+  let data;
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'js/admin-social.js'), 'utf8'), {
+    window, console,
+    document: {
+      addEventListener() {},
+      getElementById: id => elements[id] || null,
+      querySelectorAll: () => []
+    },
+    fetch: async () => ({ ok: true, json: async () => data })
+  });
+  for (const state of [
+    { sentToday: true },
+    { settings: { autoPostPaused: true } },
+    { settings: { postDays: [] } },
+    { today: '2026-12-06', settings: { postDays: ['2', '4', '6'] } },
+    { today: '2026-12-05', settings: { postDays: ['2', '4', '6'] } }
+  ]) {
+    data = state;
+    await window.loadSocialStatus();
+    const expected = dailyQuotaState(data);
+    assert.equal(elements.socialQuotaBadge.innerHTML, expected.badge);
+    assert.equal(elements.socialQuotaBadge.style.background, expected.background);
+    assert.equal(elements.socialQuotaBadge.style.color, expected.color);
+    assert.equal(elements.socialQuotaText.textContent, expected.text);
+  }
+});
 
 // Isolated modules: no real credentials, filesystem writes, or network access.
 function setup({ stored = {}, readOnly = true, failRead = false, failPatch = false, missing = false,

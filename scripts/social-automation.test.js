@@ -229,7 +229,7 @@ test('admin browser IIFE loads, previews, saves and clears per-product custom ca
   for (const label of ['ئاپتوماتىك 6 خىل ئۇسلۇب', 'خاس تېكىستنى ساقلاش', 'ئاپتوماتىكقا قايتۇرۇش']) assert.ok(editor.includes(label));
   assert.doesNotMatch(editor, /\?{2,}|\uFFFD/);
   assert.match(html, /js\/admin-social\.js\?v=20261206_v2/);
-  for (const file of ['seidiye.html', 'index.html']) assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /js\/supabase\.js\?v=20261206_v2/);
+  for (const file of ['seidiye.html', 'index.html']) assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /js\/supabase\.js\?v=20261206_v3/);
   const { meta } = setup();
   const item = { ...product, translations: { custom_social_caption_ug: 'ساپ تاللانما', en: { name: 'remote' } } };
   const ids = ['socialProductSelect', 'socialCustomCaptionInput', 'btnSaveSocialCaption', 'btnClearSocialCaption', 'socialCaptionModeBadge', 'socialPreviewCaption'];

@@ -2987,7 +2987,9 @@ function initTeklimakanApp() {
           </button>
         </div>
       </div>
+      <div id="quickViewReviewsSection" dir="rtl" style="margin-top: 1.25rem; border-top: 1.5px solid var(--border-color); padding-top: 1rem;"></div>
     `;
+    if (window.TeklimakanReviews && typeof window.TeklimakanReviews.mountProductReviews === 'function') window.TeklimakanReviews.mountProductReviews(product);
 
     modal.classList.add('active');
 

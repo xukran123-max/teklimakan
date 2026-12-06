@@ -1,0 +1,416 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { handleReviewsRequest } = require('../lib/reviews-service');
+const { createSessionCookie, hasAdminSession } = require('../lib/admin-session');
+const { createHmac } = require('node:crypto');
+const signingKeys = ['ADMIN_SESSION_SECRET', 'ADMIN_PASSWORD', 'TELEGRAM_BOT_TOKEN', 'META_PAGE_ACCESS_TOKEN', 'WHATSAPP_API_TOKEN'];
+const read = p => fs.readFileSync(require('node:path').join(__dirname, '..', p), 'utf8');
+let sequence = 0;
+const review = (status = 'pending', rating = 4, id = 'REV-test') => ({ id, author: 'خېرىدار', comment: 'ياخشى مەھسۇلات', rating, status, verifiedPurchase: true, createdAt: '2026-12-06T00:00:00.000Z', moderatedAt: null, orderRef: 'ORD-12345' });
+const submit = extra => ({ action: 'submit', productId: 'PRD-123', author: 'خېرىدار', comment: 'ياخشى مەھسۇلات', rating: 4, ...extra });
+function fixture(options = {}) {
+  let product = options.missing ? null : { id: 'PRD-123', name: 'مەھسۇلات', translations: { ug: { name: 'ئەسلى' }, tr: { name: 'other' }, en: {}, system_flag: 1, share_image_ug: 'x.jpg', custom_social_caption_ug: 'saved', ug_reviews: options.reviews || [] } };
+  const calls = [], patches = [], alerts = [];
+  let conflicts = options.conflicts || 0;
+  const original = global.fetch;
+  const originalKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'private-test-service-key';
+  global.fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    if (url.includes('api.telegram.org')) { alerts.push(JSON.parse(init.body)); if (options.telegramDown) throw new Error(url); return { ok: false }; }
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/orders')) {
+      if (options.ordersDown) throw new Error('private data');
+      if (options.legacyOrders && parsed.searchParams.get('select').includes('customer_phone')) return { ok: false };
+      return { ok: true, json: async () => options.orders || [] };
+    }
+    if (init.method === 'PATCH') {
+      const payload = JSON.parse(init.body); patches.push(payload);
+      const condition = parsed.searchParams.get('translations');
+      assert.equal(condition, product.translations == null ? 'is.null' : 'eq.' + JSON.stringify(product.translations));
+      assert.equal(init.headers.Prefer, 'return=representation');
+      if (conflicts-- > 0) { product.translations = { ...product.translations, system_neighbor: 'concurrent' }; return { ok: true, json: async () => [] }; }
+      product = { ...product, ...payload };
+      return { ok: true, json: async () => [product] };
+    }
+    return { ok: true, json: async () => product ? [JSON.parse(JSON.stringify(product))] : [] };
+  };
+  const ip = 'test-' + ++sequence;
+  return {
+    calls, patches, alerts, get product() { return product; },
+    async request(body, options = {}) {
+      const headers = { 'x-forwarded-for': ip, ...options.headers };
+      if (options.admin) headers.cookie = createSessionCookie().split(';')[0];
+      const req = { method: body ? 'POST' : 'GET', query: body ? {} : { productId: 'PRD-123' }, body, headers, ...options, headers };
+      const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(n) { this.code = n; return this; }, json(data) { this.data = data; return this; }, end() { return this; } };
+      await handleReviewsRequest(req, res); return res;
+    }, restore() { global.fetch = original; if (originalKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = originalKey; }
+  };
+}
+test('public GET exposes only approved entries, statistics and no order references', async () => {
+  const f = fixture({ reviews: [review('pending'), review('rejected'), review('approved', 3), review('approved', 5, 'REV-new')] });
+  try { const r = await f.request(); assert.equal(r.code, 200); assert.equal(r.data.reviews.length, 2); assert.equal(r.data.averageRating, 4); assert.equal(r.data.verifiedCount, 2); assert.equal(JSON.stringify(r.data).includes('ORD-'), false); } finally { f.restore(); }
+});
+test('submit validation rejects invalid IDs, rating bounds/fractions, lengths and optional input types', async () => {
+  for (const extra of [{ productId: '../bad' }, { productId: ['PRD-1'] }, { rating: 0 }, { rating: 6 }, { rating: 2.5 }, { rating: '4' }, { author: 'a' }, { comment: 'abc' }, { author: 'a'.repeat(41) }, { comment: 'a'.repeat(501) }, { orderOrPhone: 123 }, { orderOrPhone: 'a'.repeat(41) }]) {
+    const f = fixture(); try { assert.equal((await f.request(submit(extra))).code, 400); assert.equal(f.patches.length, 0); } finally { f.restore(); }
+  }
+});
+test('submit strips HTML, ignores forged moderation fields and stores no phone or input PII fields', async () => {
+  const f = fixture();
+  try {
+    const result = await f.request(submit({ author: '<b>خېرىدار</b>', comment: '<img onerror=alert(1)>ياخشى مەھسۇلات', orderOrPhone: '+90 555 123 4567', status: 'approved', verifiedPurchase: true, phone: 'secret' }));
+    assert.equal(result.code, 201); const r = f.product.translations.ug_reviews[0];
+    assert.equal(r.author, 'خېرىدار'); assert.equal(r.comment, 'ياخشى مەھسۇلات'); assert.equal(r.status, 'pending'); assert.equal(r.verifiedPurchase, false); assert.equal(r.moderatedAt, null); assert.match(r.id, /^REV-\d+-[a-f0-9]{8}$/);
+    assert.equal(JSON.stringify(f.patches).includes('555'), false); assert.equal(Object.hasOwn(r, 'orderRef'), false);
+    assert.deepEqual(Object.keys(r).sort(), ['id', 'author', 'rating', 'comment', 'verifiedPurchase', 'status', 'createdAt', 'moderatedAt'].sort());
+  } finally { f.restore(); }
+});
+test('verified purchase matches order IDs and normalized formatted phones without storing private references', async () => {
+  for (const orderOrPhone of ['ORD-12345', '+90 555 123 4567']) {
+    const f = fixture({ orders: [{ id: 'ORD-12345', customer_phone: '+90 (555) 123-4567', items: JSON.stringify([{ product_id: 'PRD-123' }]) }] });
+    try {
+      const result = await f.request(submit({ orderOrPhone }));
+      assert.equal(result.code, 201);
+      assert.equal(result.data.review.verifiedPurchase, true);
+      const saved = f.product.translations.ug_reviews[0];
+      assert.equal(saved.verifiedPurchase, true);
+      assert.deepEqual(Object.keys(saved).sort(), ['id', 'author', 'rating', 'comment', 'verifiedPurchase', 'status', 'createdAt', 'moderatedAt'].sort());
+      assert.equal(Object.hasOwn(saved, 'orderRef'), false);
+      assert.equal(JSON.stringify(f.product).includes('ORD-12345'), false);
+      assert.equal(JSON.stringify(f.patches).includes('ORD-12345'), false);
+      assert.equal(JSON.stringify(f.patches).includes('555'), false);
+      assert.equal(f.calls.find(c => c.url.includes('/orders')).init.method, undefined);
+    } finally { f.restore(); }
+  }
+});
+test('invalid order references, unrelated items, substring phones and failed order lookups never verify', async () => {
+  for (const options of [{ ordersDown: true }, { orders: [{ id: '5551234567', phone: '5551234567', items: [{ id: 'PRD-123' }] }] }, { orders: [{ id: 'ORD-12345', phone: '905551234567', items: [{ id: 'PRD-123' }] }] }, { orders: [{ id: 'ORD-12345', phone: '5551234567', items: [{ id: 'PRD-1234' }] }] }]) {
+    const f = fixture(options); try { const r = await f.request(submit({ orderOrPhone: '5551234567' })); assert.equal(r.code, 201); assert.equal(r.data.review.verifiedPurchase, false); } finally { f.restore(); }
+  }
+});
+test('original repository customer JSON schema also verifies purchases without persisting private references', async () => {
+  for (const orderOrPhone of ['ORD-12345', '+90 555 123 4567']) {
+    const f = fixture({ legacyOrders: true, orders: [{ id: 'ORD-12345', customer: { phone: '+905551234567' }, items: [{ id: 'PRD-123' }] }] });
+    try { const result = await f.request(submit({ orderOrPhone })); assert.equal(result.code, 201); assert.equal(result.data.review.verifiedPurchase, true); assert.equal(f.product.translations.ug_reviews[0].verifiedPurchase, true); assert.equal(Object.hasOwn(f.product.translations.ug_reviews[0], 'orderRef'), false); assert.equal(JSON.stringify(f.patches).includes('ORD-12345'), false); assert.equal(JSON.stringify(f.patches).includes('555'), false); assert.equal(f.calls.filter(c => c.url.includes('/orders')).length, 2); } finally { f.restore(); }
+  }
+});
+test('rate limiter rejects sixth request and returns Retry-After', async () => {
+  const f = fixture(); try { for (let i = 0; i < 5; i++) assert.equal((await f.request(submit())).code, 201); const r = await f.request(submit()); assert.equal(r.code, 429); assert.ok(Number(r.headers['Retry-After']) > 0); } finally { f.restore(); }
+});
+test('moderation requires a server signed session, including private admin listing', async () => {
+  const f = fixture(); try { assert.equal((await f.request(null, { query: { mode: 'admin' } })).code, 401); assert.equal((await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: 'REV-test', decision: 'approve' })).code, 401); assert.equal((await f.request(null, { query: { mode: 'admin' }, headers: { cookie: '__Host-teklimakan_admin=forged' } })).code, 401); } finally { f.restore(); }
+});
+test('approve/reject/delete atomically recalculate rating and preserve neighboring translations across retry', async () => {
+  const previous = process.env.ADMIN_PASSWORD; process.env.ADMIN_PASSWORD = 'unit-test-private-password';
+  try {
+    for (const decision of ['approve', 'reject', 'delete']) {
+      const f = fixture({ reviews: [review(), review('approved', 2, 'REV-other')], conflicts: 1 });
+      const neighbors = { ...f.product.translations }; delete neighbors.ug_reviews;
+      try {
+        const r = await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: 'REV-test', decision }, { admin: true });
+        assert.equal(r.code, 200); assert.equal(f.patches.length, 2); assert.equal(r.data.rating, decision === 'approve' ? 3 : 2); assert.equal(r.data.ratingCount, decision === 'approve' ? 2 : 1);
+        for (const key of Object.keys(neighbors)) assert.deepEqual(f.product.translations[key], neighbors[key]);
+        assert.equal(f.product.translations.system_neighbor, 'concurrent');
+        const saved = f.product.translations.ug_reviews.find(r => r.id === 'REV-test');
+        if (decision === 'delete') assert.equal(saved, undefined); else { assert.equal(saved.status, decision === 'approve' ? 'approved' : 'rejected'); assert.ok(saved.moderatedAt); }
+      } finally { f.restore(); }
+    }
+  } finally { if (previous === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = previous; }
+});
+test('persistent conflicts return 409; missing product/review return 404; empty approvals use fallback rating', async () => {
+  const previous = process.env.ADMIN_PASSWORD; process.env.ADMIN_PASSWORD = 'test-password';
+  try {
+    for (const [options, expected] of [[{ reviews: [review()], conflicts: 3 }, 409], [{ missing: true }, 404], [{ reviews: [] }, 404], [{ reviews: [review()] }, 200]]) {
+      const f = fixture(options); try { const r = await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: 'REV-test', decision: 'reject' }, { admin: true }); assert.equal(r.code, expected); if (expected === 200) { assert.equal(r.data.rating, 5); assert.equal(r.data.ratingCount, 1); assert.equal(r.data.approvedCount, 0); } if (expected === 409) assert.equal(f.patches.length, 3); } finally { f.restore(); }
+    }
+  } finally { if (previous === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = previous; }
+});
+test('admin list orders pending first and calculates all counts', async () => {
+  const old = process.env.ADMIN_PASSWORD; process.env.ADMIN_PASSWORD = 'test-password';
+  const f = fixture({ reviews: [review('approved'), review('pending', 4, 'REV-next'), review('rejected')] });
+  try { const r = await f.request(null, { admin: true, query: { mode: 'admin' } }); assert.equal(r.code, 200); assert.equal(r.data.reviews[0].status, 'pending'); assert.equal(r.data.reviews[0].productId, 'PRD-123'); assert.deepEqual(r.data.counts, { pending: 1, approved: 1, rejected: 1, verified: 3, total: 3 }); } finally { f.restore(); if (old === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = old; }
+});
+test('capacity retains approved entries ahead of older pending or rejected entries; submit retries conflicts', async () => {
+  const reviews = Array.from({ length: 50 }, (_, i) => ({ ...review(i < 48 ? 'approved' : 'rejected', 4, 'REV-' + i), createdAt: new Date(1700000000000 + i).toISOString() }));
+  const f = fixture({ reviews, conflicts: 1 }); try { assert.equal((await f.request(submit())).code, 201); assert.equal(f.product.translations.ug_reviews.length, 50); assert.equal(f.product.translations.ug_reviews.filter(r => r.status === 'approved').length, 48); assert.match(f.product.translations.ug_reviews[0].id, /^REV-\d{13}/); assert.equal(f.patches.length, 2); } finally { f.restore(); }
+});
+test('submit at capacity leaves all 50 approved reviews untouched without PATCH writes', async () => {
+  const reviews = Array.from({ length: 50 }, (_, i) => ({ ...review('approved', i % 5 + 1, 'REV-' + i), createdAt: new Date(1700000000000 + i).toISOString() }));
+  const f = fixture({ reviews });
+  const before = JSON.parse(JSON.stringify(f.product));
+  try {
+    const result = await f.request(submit());
+    assert.equal(result.code, 409);
+    assert.equal(result.data.error, 'بۇ مەھسۇلاتنىڭ باھا سىغىمى توشقان.');
+    assert.equal(f.patches.length, 0);
+    assert.deepEqual(f.product, before);
+    assert.equal(f.product.translations.ug_reviews.length, 50);
+    assert.equal(f.alerts.length, 0);
+  } finally { f.restore(); }
+});
+
+test('capacity evicts the oldest rejected entry before pending, then the oldest pending', async () => {
+  for (const rejected of [true, false]) {
+    const reviews = Array.from({ length: 50 }, (_, i) => ({ ...review(i < 46 ? 'approved' : rejected && i >= 48 ? 'rejected' : 'pending', 4, 'REV-' + i), createdAt: new Date(1700000000000 + i).toISOString() }));
+    const f = fixture({ reviews });
+    try {
+      assert.equal((await f.request(submit())).code, 201);
+      const saved = f.product.translations.ug_reviews;
+      assert.equal(saved.length, 50);
+      const evictedId = rejected ? 'REV-48' : 'REV-46';
+      assert.deepEqual(saved.filter(r => r.status === 'approved'), reviews.filter(r => r.status === 'approved').reverse());
+      assert.deepEqual(saved.filter(r => r.id.startsWith('REV-') && !/^REV-\d{13}-/.test(r.id)).map(r => r.id).sort(), reviews.filter(r => r.id !== evictedId).map(r => r.id).sort());
+      assert.equal(f.patches.length, 1);
+    } finally { f.restore(); }
+  }
+});
+
+test('strict CORS rejects foreign origins, handles preflight and never emits wildcard', async () => {
+  for (const origin of ['https://teklimakan.com', 'https://www.teklimakan.com', 'https://teklimakan.online', 'https://evil.test', 'null']) {
+    const f = fixture(); try { const r = await f.request(null, { method: 'OPTIONS', headers: { origin } }); assert.equal(r.code, ['https://teklimakan.com', 'https://www.teklimakan.com'].includes(origin) ? 204 : 403); assert.notEqual(r.headers['Access-Control-Allow-Origin'], '*'); if (r.code === 204) assert.equal(r.headers['Access-Control-Allow-Origin'], origin); } finally { f.restore(); }
+  }
+});
+test('Telegram escapes content and failure never exposes secrets or breaks submission', async () => {
+  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_TARGET_CHAT_ID;
+  process.env.TELEGRAM_BOT_TOKEN = 'private-unit-test-token'; process.env.TELEGRAM_TARGET_CHAT_ID = '123';
+  try {
+    for (const telegramDown of [false, true]) {
+      const f = fixture({ telegramDown }); try { const r = await f.request(submit({ author: 'خېرىدار & "', comment: 'ياخشى & تەسىرات' })); assert.equal(r.code, 201); assert.match(f.alerts[0].text, /&amp;/); assert.match(f.alerts[0].text, /&quot;/); assert.equal(JSON.stringify(r).includes('private-unit-test-token'), false); } finally { f.restore(); }
+    }
+  } finally { if (token === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = token; if (chat === undefined) delete process.env.TELEGRAM_TARGET_CHAT_ID; else process.env.TELEGRAM_TARGET_CHAT_ID = chat; }
+});
+test('rewrite reuses product-share and api directory has strictly 12 JavaScript files', async () => {
+  const config = JSON.parse(read('vercel.json'));
+  assert.deepEqual(config.rewrites.find(r => r.source === '/api/product-reviews'), { source: '/api/product-reviews', destination: '/api/product-share?channel=reviews' });
+  assert.equal(fs.readdirSync(require('node:path').join(__dirname, '../api')).filter(p => p.endsWith('.js')).length, 12);
+  const handler = require('../api/product-share'); const f = fixture({ reviews: [review('approved')] });
+  try {
+    for (const req of [{ url: '/api/product-reviews', query: { productId: 'PRD-123' } }, { url: '/api/product-share', query: { channel: 'reviews', productId: 'PRD-123' } }]) {
+      const res = { setHeader() {}, status(n) { this.code = n; return this; }, json(data) { this.data = data; } }; await handler({ method: 'GET', headers: {}, ...req }, res); assert.equal(res.code, 200); assert.equal(res.data.approvedCount, 1);
+    }
+    const res = { setHeader() {}, status(n) { this.code = n; return this; }, send(html) { this.html = html; }, redirect() { throw Error('unexpected redirect'); } };
+    await handler({ method: 'GET', headers: { host: 'teklimakan.com' }, query: { slug: 'PRD-123' }, url: '/p/PRD-123' }, res);
+    assert.match(res.html, /<html/); assert.match(res.html, /og:title/);
+  } finally { f.restore(); }
+});
+function browser(file, result) {
+  const elements = [], roots = new Map();
+  class Element {
+    constructor(tag) { this.tagName = tag; this.children = []; this.style = {}; this.dataset = {}; this.attributes = {}; this.isConnected = true; elements.push(this); }
+    set innerHTML(_) { throw new Error('unsafe HTML sink'); }
+    set textContent(value) { this.text = String(value); this.children = []; }
+    get textContent() { return (this.text || '') + this.children.map(c => c.textContent).join(''); }
+    appendChild(el) { this.children.push(el); return el; }
+    replaceChildren() { this.text = ''; this.children = []; }
+    setAttribute(k, v) { this.attributes[k] = v; }
+    reset() {}
+  }
+  for (const id of ['quickViewReviewsSection', 'adminReviewsList', 'menuPendingReviewsBadge', 'refreshAdminReviews', ...['pending', 'approved', 'verified', 'total'].map(k => 'reviewsCount-' + k)]) roots.set(id, new Element('div'));
+  const listeners = {}; const window = {};
+  const filters = ['pending', 'approved', 'rejected', 'all'].map(value => { const el = new Element('button'); el.dataset.reviewFilter = value; return el; });
+  const document = { createElement: tag => new Element(tag), getElementById: id => roots.get(id), querySelectorAll: () => filters, addEventListener: (key, fn) => { listeners[key] = fn; } };
+  const calls = [];
+  const context = { window, document, Date, console, fetch: async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => result }; }, module: { exports: {} } };
+  vm.runInNewContext(read(file), context);
+  return { window, roots, elements, filters, listeners, calls, exports: context.module.exports };
+}
+test('storefront browser VM renders malicious strings as text, hides pending and submits form safely', async () => {
+  const evil = '<img onerror=alert(1)>';
+  const b = browser('js/product-reviews.js', { reviews: [{ ...review('approved'), author: evil, comment: evil }, review('pending')], message: 'تاپشۇرۇلدى' });
+  await b.window.TeklimakanReviews.mountProductReviews({ id: 'PRD-123' });
+  assert.ok(b.roots.get('quickViewReviewsSection').textContent.includes(evil));
+  assert.equal(b.elements.some(e => e.tagName === 'img'), false);
+  assert.equal(b.elements.filter(e => e.tagName === 'article').length, 1);
+  const form = b.elements.find(e => e.tagName === 'form'); assert.equal(form.hidden, true);
+  b.elements.find(e => e.tagName === 'button' && e.textContent === 'باھا يېزىش').onclick(); assert.equal(form.hidden, false);
+  await form.onsubmit({ preventDefault() {} }); assert.equal(b.calls[1].init.method, 'POST'); assert.equal(JSON.parse(b.calls[1].init.body).action, 'submit');
+  assert.equal(b.elements.find(e => e.tagName === 'button' && e.type === 'submit').disabled, false);
+  for (const label of ['باھا يېزىش', 'باھانى يوللاش']) {
+    const button = b.elements.find(e => e.tagName === 'button' && e.textContent === label);
+    assert.match(button.style.cssText, /padding:0.55rem 1.1rem;border-radius:8px;font-weight:700;border:none;cursor:pointer/);
+  }
+});
+
+test('storefront shows the Uyghur empty state when no reviews are approved', async () => {
+  const b = browser('js/product-reviews.js', { reviews: [review('pending'), review('rejected')] });
+  await b.window.TeklimakanReviews.mountProductReviews({ id: 'PRD-123' });
+  assert.ok(b.roots.get('quickViewReviewsSection').textContent.includes('بۇ مەھسۇلاتقا تېخى باھا يېزىلمىدى'));
+  assert.equal(b.elements.filter(e => e.tagName === 'article').length, 0);
+});
+test('admin browser VM renders untrusted fields as text, updates badge and invokes authenticated moderation', async () => {
+  const evil = '<img onerror=alert(1)>';
+  const b = browser('js/admin-reviews.js', { reviews: [{ ...review(), productId: 'PRD-123', productName: evil, author: evil, comment: evil }], counts: { pending: 1, approved: 0, verified: 1, total: 1 } });
+  await b.window.loadAdminReviews();
+  assert.ok(b.roots.get('adminReviewsList').textContent.includes(evil)); assert.equal(b.elements.some(e => e.tagName === 'img'), false); assert.equal(b.roots.get('menuPendingReviewsBadge').textContent, '1');
+  await b.elements.find(e => e.tagName === 'button' && e.textContent === 'تەستىقلاش').onclick();
+  const call = b.calls.find(c => c.init?.method === 'POST'); assert.equal(JSON.parse(call.init.body).decision, 'approve'); assert.equal(call.init.credentials, 'same-origin');
+  assert.ok(b.listeners.DOMContentLoaded);
+  b.listeners.DOMContentLoaded();
+  assert.equal(b.filters[0].attributes['aria-pressed'], 'true');
+  assert.match(b.filters[0].style.cssText, /background:#2563eb;color:#fff/);
+  b.filters[3].onclick();
+  assert.equal(b.filters[0].attributes['aria-pressed'], 'false');
+  assert.equal(b.filters[3].attributes['aria-pressed'], 'true');
+  assert.match(b.filters[3].style.cssText, /background:#2563eb;color:#fff/);
+  for (const [label, color] of [['تەستىقلاش', '#16a34a'], ['رەت قىلىش', '#d97706'], ['ئۆچۈرۈش', '#dc2626']]) {
+    const button = b.elements.find(e => e.tagName === 'button' && e.textContent === label);
+    assert.ok(button.style.cssText.includes(`background:${color};color:#fff`));
+    assert.match(button.style.cssText, /padding:0.4rem 0.85rem;border-radius:8px;border:none;cursor:pointer/);
+  }
+});
+test('admin login preserves live defaults, strictly enforces a configured password and clears logout cookies', async () => {
+  const previous = { password: process.env.ADMIN_PASSWORD, username: process.env.ADMIN_USERNAME, secret: process.env.ADMIN_SESSION_SECRET };
+  process.env.ADMIN_SESSION_SECRET = 'private-auth-test-secret';
+  const handler = require('../api/admin-auth');
+  process.env.ADMIN_USERNAME = 'unit-admin'; process.env.ADMIN_PASSWORD = 'a-long-private-password';
+  const request = async body => {
+    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+    await handler({ method: 'POST', body, headers: { origin: 'https://teklimakan.com', 'x-forwarded-for': 'auth-test-' + ++sequence } }, res); return res;
+  };
+  try {
+    for (const username of ['unit-admin', 'seidiye', 'admin', 'teklimakan', 'yonetici']) {
+      for (const password of ['teklimakan2026', 'seidiye2026', 'wrong']) assert.equal((await request({ username, password })).code, 401);
+      assert.equal((await request({ username, password: 'a-long-private-password' })).code, 200);
+    }
+    assert.equal((await request({ username: 'unknown', password: 'a-long-private-password' })).code, 401);
+    const good = await request({ username: 'unit-admin', password: 'a-long-private-password' }); assert.equal(good.code, 200);
+    assert.match(good.headers['Set-Cookie'], /HttpOnly; Secure; SameSite=Strict/);
+    assert.equal(hasAdminSession({ headers: { cookie: good.headers['Set-Cookie'].split(';')[0] } }), true);
+    assert.equal(hasAdminSession({ headers: { cookie: good.headers['Set-Cookie'].split(';')[0] + '0' } }), false);
+    assert.match((await request({ action: 'logout' })).headers['Set-Cookie'], /Max-Age=0/);
+    delete process.env.ADMIN_PASSWORD;
+    assert.equal((await request({ username: 'unit-admin', password: 'a-long-private-password' })).code, 401);
+    for (const username of ['unit-admin', 'seidiye', 'admin', 'teklimakan', 'yonetici']) {
+      for (const password of ['teklimakan2026', 'seidiye2026']) {
+        const result = await request({ username, password }); assert.equal(result.code, 200);
+        assert.equal(hasAdminSession({ headers: { cookie: result.headers['Set-Cookie'].split(';')[0] } }), true);
+      }
+    }
+    assert.equal((await request({ username: 'unknown', password: 'teklimakan2026' })).code, 401);
+    assert.equal((await request({ username: 'seidiye', password: 'wrong' })).code, 401);
+    delete process.env.ADMIN_USERNAME;
+    assert.equal((await request({ username: ' Seidiye ', password: 'seidiye2026' })).code, 200);
+  } finally {
+    if (previous.secret === undefined) delete process.env.ADMIN_SESSION_SECRET; else process.env.ADMIN_SESSION_SECRET = previous.secret;
+    if (previous.password === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = previous.password;
+    if (previous.username === undefined) delete process.env.ADMIN_USERNAME; else process.env.ADMIN_USERNAME = previous.username;
+  }
+});
+test('signed sessions use secret priority and reject missing, malformed, tampered, expired and future cookies', () => {
+  const keys = signingKeys;
+  const previous = keys.map(key => process.env[key]);
+  const now = Date.now(); const realNow = Date.now;
+  Date.now = () => now;
+  const signed = (expiry, secret) => `__Host-teklimakan_admin=${expiry}.${createHmac('sha256', secret).update(String(expiry)).digest('hex')}`;
+  try {
+    const values = ['session-test-secret', 'password-test-secret', 'telegram-test-secret', 'meta-test-secret', 'whatsapp-test-secret'];
+    keys.forEach((key, i) => { process.env[key] = values[i]; });
+    for (const secret of values) {
+      const cookie = createSessionCookie().split(';')[0];
+      assert.equal(cookie, signed(now + 28800000, secret));
+      assert.equal(hasAdminSession({ headers: { cookie: `other=value; ${cookie}` } }), true);
+      for (const invalid of [undefined, '', '__Host-teklimakan_admin=forged', cookie + '0', signed(now + 1000, 'wrong-secret'), signed(now, secret), signed(now - 1, secret), signed(now + 28800001, secret)]) {
+        assert.equal(hasAdminSession({ headers: { cookie: invalid } }), false);
+      }
+      const [name, token] = cookie.split('=');
+      const [expiry, mac] = token.split('.');
+      assert.equal(hasAdminSession({ headers: { cookie: `${name}=${expiry}.${mac[0] === 'a' ? 'b' : 'a'}${mac.slice(1)}` } }), false);
+      const index = values.indexOf(secret); if (index >= 0) delete process.env[keys[index]];
+    }
+    assert.equal(hasAdminSession({}), false);
+  } finally {
+    Date.now = realNow;
+    keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
+  }
+});
+
+test('zero-secret environments reject hardcoded-key forgeries and issue no session cookie', async () => {
+  const previous = signingKeys.map(key => process.env[key]);
+  const f = fixture();
+  try {
+    signingKeys.forEach(key => { delete process.env[key]; });
+    const expiry = String(Date.now() + 60000);
+    const cookie = `__Host-teklimakan_admin=${expiry}.${createHmac('sha256', 'teklimakan2026').update(expiry).digest('hex')}`;
+    assert.equal(createSessionCookie(), null);
+    assert.equal(hasAdminSession({ headers: { cookie } }), false);
+    assert.equal((await f.request(null, { query: { mode: 'admin' }, headers: { cookie } })).code, 401);
+    assert.equal((await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: 'REV-test', decision: 'approve' }, { headers: { cookie } })).code, 401);
+    const res = { headers: {}, setHeader(k, v) { assert.notEqual(v, null); this.headers[k] = v; }, status(code) { this.code = code; return this; }, json() {} };
+    await require('../api/admin-auth')({ method: 'POST', body: { username: 'seidiye', password: 'teklimakan2026' }, headers: { 'x-forwarded-for': 'no-secret-' + ++sequence } }, res);
+    assert.equal(res.code, 200);
+    assert.equal(Object.hasOwn(res.headers, 'Set-Cookie'), false);
+    assert.equal(f.calls.length, 0);
+  } finally {
+    f.restore();
+    signingKeys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
+  }
+});
+
+test('admin login issues valid sessions with Telegram or explicit session secret alone', async () => {
+  const previous = signingKeys.map(key => process.env[key]);
+  try {
+    for (const key of ['TELEGRAM_BOT_TOKEN', 'ADMIN_SESSION_SECRET']) {
+      signingKeys.forEach(key => { delete process.env[key]; });
+      process.env[key] = 'private-login-test-secret';
+      const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(code) { this.code = code; return this; }, json() {} };
+      await require('../api/admin-auth')({ method: 'POST', body: { username: 'seidiye', password: 'teklimakan2026' }, headers: { 'x-forwarded-for': 'private-secret-' + ++sequence } }, res);
+      assert.equal(res.code, 200);
+      assert.match(res.headers['Set-Cookie'], /HttpOnly; Secure; SameSite=Strict/);
+      const cookie = res.headers['Set-Cookie'].split(';')[0];
+      assert.equal(hasAdminSession({ headers: { cookie } }), true);
+      const expiry = cookie.split('=')[1].split('.')[0];
+      assert.equal(cookie.split('.')[1], createHmac('sha256', process.env[key]).update(expiry).digest('hex'));
+    }
+  } finally {
+    signingKeys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
+  }
+});
+
+test('reviews use service-role, anon or project keys in order and require a private secret for admin authentication', async () => {
+  const keys = ['SUPABASE_ANON_KEY', ...signingKeys];
+  const previous = keys.map(key => process.env[key]);
+  try {
+    for (const key of keys) delete process.env[key];
+    for (const expected of ['private-test-service-key', 'anon-test-project-key', 'sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp']) {
+      const f = fixture();
+      try {
+        if (expected !== 'private-test-service-key') delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+        if (expected !== 'sb_publishable_PGV3YrYULBIiX1Xgo0tgag_FQWem2Hp') process.env.SUPABASE_ANON_KEY = 'anon-test-project-key';
+        else delete process.env.SUPABASE_ANON_KEY;
+        assert.equal((await f.request(null, { query: { mode: 'admin' } })).code, 401);
+        assert.equal((await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: 'REV-test', decision: 'approve' })).code, 401);
+        assert.equal(f.calls.length, 0);
+        const result = await f.request(submit()); assert.equal(result.code, 201);
+        process.env.ADMIN_SESSION_SECRET = 'private-review-test-secret';
+        assert.equal((await f.request(null, { admin: true, query: { mode: 'admin' } })).code, 200);
+        assert.equal((await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: result.data.review.id, decision: 'approve' }, { admin: true })).code, 200);
+        assert.equal((await f.request()).data.approvedCount, 1);
+        assert.ok(f.patches.length >= 2);
+        for (const call of f.calls) {
+          assert.equal(call.init.headers.apikey, expected);
+          assert.equal(call.init.headers.Authorization, `Bearer ${expected}`);
+        }
+      } finally { f.restore(); delete process.env.ADMIN_SESSION_SECRET; }
+    }
+  } finally { keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; }); }
+});
+
+test('database errors reveal no upstream detail', async () => {
+  const f = fixture();
+  try {
+    global.fetch = async () => { throw new Error('secret=private-secret'); };
+    const response = await f.request(); assert.equal(response.code, 503); assert.equal(JSON.stringify(response).includes('private-secret'), false);
+  } finally { f.restore(); }
+});
+test('review UI integration preserves UTF-8 Uyghur labels, RTL, inherited fonts and cache versions', () => {
+  const admin = read('seidiye.html'); const section = admin.slice(admin.indexOf('<section id="tab-reviews"'), admin.indexOf('</section>', admin.indexOf('<section id="tab-reviews"')));
+  assert.match(section, /dir="rtl"/); assert.match(section, /خېرىدار باھالىرى/); assert.doesNotMatch(section, /\?{2,}|\uFFFD/);
+  assert.match(read('index.html'), /js\/product-reviews\.js\?v=20261206_v1/);
+  assert.match(admin, /js\/admin-reviews\.js\?v=20261206_v1/);
+  for (const file of ['js/product-reviews.js', 'js/admin-reviews.js']) { const source = read(file); assert.doesNotMatch(source, /innerHTML|\uFFFD|\?{3}/); assert.match(source, /font.*inherit/); assert.match(source, /rtl/); }
+  assert.match(read('js/app.js'), /quickViewReviewsSection/); assert.match(read('js/admin.js'), /tabId === 'reviews'.*loadAdminReviews/);
+  for (const name of ['scripts/reviews-protection.sql', 'scripts/reviews-setup.txt']) assert.equal(fs.existsSync(require('node:path').join(__dirname, '..', name)), false);
+});

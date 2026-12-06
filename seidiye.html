@@ -99,6 +99,7 @@
           <a href="javascript:void(0);"><i class="fas fa-box"></i> <span>ماللارنى باشقۇرۇش</span></a>
           <span id="menuPendingBadge" class="badge-counter" style="display: none; position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); background: #ef4444; color: white; font-size: 0.72rem; padding: 2px 7px; border-radius: 9999px;">0</span>
         </li>
+        <li class="menu-item" data-tab="reviews" onclick="if(window.switchTab) window.switchTab('reviews');"><a href="javascript:void(0);"><i class="fas fa-star"></i><span>خېرىدار باھالىرى</span></a><span id="menuPendingReviewsBadge" style="display:none;background:#b91c1c;color:white;border-radius:10px;padding:0 6px;">0</span></li>
         <li class="menu-item" data-tab="orders" onclick="if(window.switchTab) window.switchTab('orders');">
           <a href="javascript:void(0);"><i class="fas fa-file-invoice-dollar"></i> <span>زاكازلارنى بىر تەرەپ قىلىش</span></a>
         </li>
@@ -582,6 +583,23 @@
 
 
         <!-- ==================== 3. زاكازلارنى بىر تەرەپ قىلىش ==================== -->
+        <section id="tab-reviews" class="admin-tab-pane" dir="rtl" style="line-height:1.8;">
+          <h2>خېرىدار باھالىرى</h2>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;">
+            <div class="stat-card"><span>تەستىق كۈتۈۋاتقان</span><strong id="reviewsCount-pending">0</strong></div>
+            <div class="stat-card"><span>تەستىقلانغان</span><strong id="reviewsCount-approved">0</strong></div>
+            <div class="stat-card"><span>تەستىقلانغان خېرىدار</span><strong id="reviewsCount-verified">0</strong></div>
+            <div class="stat-card"><span>جەمئىي</span><strong id="reviewsCount-total">0</strong></div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-block:1rem;">
+            <button type="button" data-review-filter="pending" aria-pressed="true" style="font:inherit;font-weight:700;padding:0.55rem 1.1rem;border-radius:8px;border:1px solid #2563eb;cursor:pointer;background:#2563eb;color:#fff;">تەستىق كۈتۈۋاتقانلار</button>
+            <button type="button" data-review-filter="approved" aria-pressed="false" style="font:inherit;font-weight:700;padding:0.55rem 1.1rem;border-radius:8px;border:1px solid #2563eb;cursor:pointer;background:#fff;color:#2563eb;">تەستىقلانغانلار</button>
+            <button type="button" data-review-filter="rejected" aria-pressed="false" style="font:inherit;font-weight:700;padding:0.55rem 1.1rem;border-radius:8px;border:1px solid #2563eb;cursor:pointer;background:#fff;color:#2563eb;">رەت قىلىنغانلار</button>
+            <button type="button" data-review-filter="all" aria-pressed="false" style="font:inherit;font-weight:700;padding:0.55rem 1.1rem;border-radius:8px;border:1px solid #2563eb;cursor:pointer;background:#fff;color:#2563eb;">ھەممىسى</button>
+            <button type="button" id="refreshAdminReviews" style="font:inherit;font-weight:700;padding:0.55rem 1.1rem;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;background:#f1f5f9;color:#0f172a;">يېڭىلاش</button>
+          </div>
+          <div id="adminReviewsList" aria-live="polite"></div>
+        </section>
         <div id="tab-orders" class="admin-tab-pane">
           
           <!-- زاكاز KPI سىتاتىستىكا كارتىلىرى -->
@@ -5761,7 +5779,7 @@
 
   <!-- ☁️ Supabase رەسمىي SDK ۋە بۇلۇت ئۇلىنىش تەڭشىكى (Local Bundle) -->
   <script src="js/supabase.js.v2.min.js?v=20261004_v180"></script>
-  <script src="js/supabase.js?v=20261206_v2"></script>
+  <script src="js/supabase.js?v=20261206_v3"></script>
   <script src="js/i18n.js?v=20261004_v180"></script>
   <script src="js/store.js?v=20261206_v1"></script>
   <script src="js/telegram-notifier.js?v=20261020_v1"></script>
@@ -5769,7 +5787,7 @@
   <script src="js/push-manager.js?v=20261004_v180"></script>
   <script src="js/cargo-bridge.js?v=20261026_v1"></script>
     <script src="js/turkey-locations.js?v=20261026_v1"></script>
-  <script src="js/admin.js?v=20261102_v1793650990696"></script>
+  <script src="js/admin.js?v=20261206_v1"></script>
   <script src="js/admin-push.js?v=20261129_v1"></script>
   <script src="js/admin-social.js?v=20261206_v2"></script>
 
@@ -6069,5 +6087,6 @@
     </div>
   </div>
 
+  <script src="js/admin-reviews.js?v=20261206_v1"></script>
 </body>
 </html>

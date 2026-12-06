@@ -39,6 +39,9 @@ function transliterateToSlug(text) {
 }
 
 module.exports = async function handler(req, res) {
+  if ((req.query && req.query.channel === 'reviews') || (req.url && req.url.split('?')[0] === '/api/product-reviews')) {
+    return require('../lib/reviews-service').handleReviewsRequest(req, res);
+  }
   try {
     const rawSlug = req.query.slug || '';
     const rawId = req.query.id || req.query.product || req.query.prd || req.query.p || '';

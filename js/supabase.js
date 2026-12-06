@@ -58,6 +58,8 @@ function mergeProductTranslations(remoteTranslations = {}, localTranslations = {
   } else {
     delete translations.custom_social_caption_ug;
   }
+  if (Object.prototype.hasOwnProperty.call(remote, 'ug_reviews')) translations.ug_reviews = remote.ug_reviews;
+  else delete translations.ug_reviews;
   for (const key of Object.keys(remote)) {
     if (key === 'tr' || key === 'en' || key === 'share_image_tr' || key === 'custom_social_caption_ug' ||
         /^(system_|last_social_|last_push_)/.test(key) ||
@@ -244,61 +246,106 @@ const TeklimakanSupabase = {
     const sb = getSupabase();
     if (!sb) return false;
     try {
-      // unit ۋە تەھرىر ھالىتىنى translations JSONB ئىچىگە پۈتۈپ، بارلىق ئۈسكۈنىلەردە ماسلىشىشىغا كاپالەتلىك قىلىش
-      let remoteTranslations = {};
-      try {
-        const { data, error } = await sb.from('products').select('translations').eq('id', product.id).maybeSingle();
-        if (error) {
-          console.warn('Supabase translations:', error);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        // unit ۋە تەھرىر ھالىتىنى translations JSONB ئىچىگە پۈتۈپ، بارلىق ئۈسكۈنىلەردە ماسلىشىشىغا كاپالەتلىك قىلىش
+        let data;
+        try {
+          const result = await sb.from('products').select('translations').eq('id', product.id).maybeSingle();
+          const { error } = result;
+          data = result.data;
+          if (error) {
+            console.warn('Supabase translations:', error);
+            return false;
+          }
+        } catch (e) {
+          console.warn('Supabase translations:', e);
           return false;
         }
-        if (data) remoteTranslations = data.translations;
-      } catch (e) {
-        console.warn('Supabase translations:', e);
-        return false;
-      }
-      const translations = mergeProductTranslations(remoteTranslations, product.translations || {});
-      if (product.unit) {
-        translations.unit = product.unit;
-      }
-      if (product.isUserEdited !== false) {
-        translations.isUserEdited = true;
-      }
-      if (product.slug) {
-        translations.slug = product.slug;
-      }
-      const nowIso = product.updatedAt || new Date().toISOString();
-      translations.updatedAt = nowIso;
+        const translations = mergeProductTranslations(data ? data.translations : {}, product.translations || {});
+        const approvedReviews = Array.isArray(translations.ug_reviews)
+          ? translations.ug_reviews.filter(r => r && r.status === 'approved' && Number.isFinite(Number(r.rating))) : [];
+        if (product.unit) {
+          translations.unit = product.unit;
+        }
+        if (product.isUserEdited !== false) {
+          translations.isUserEdited = true;
+        }
+        if (product.slug) {
+          translations.slug = product.slug;
+        }
+        const nowIso = product.updatedAt || new Date().toISOString();
+        translations.updatedAt = nowIso;
 
-      const row = {
-        id: product.id,
-        name: product.name,
-        brand: product.brand || '',
-        category: product.category || '',
-        price: Number(product.price),
-        old_price: product.oldPrice ? Number(product.oldPrice) : null,
-        stock: Math.max(0, Number.isFinite(Number(product.stock)) ? Number(product.stock) : 0),
-        sales: product.sales || 0,
-        rating: product.rating || 5.0,
-        rating_count: product.ratingCount || 1,
-        image: product.image || '',
-        description: product.description || '',
-        badge: product.badge || '',
-        featured: !!product.featured,
-        approval_status: product.approvalStatus || 'تەستىقلاندى',
-        language_scope: product.languageScope || 'all',
-        merchant_badge: product.merchantBadge || 'ئىشەنچىلىك سودىگەر',
-        agent_id: product.agentId || null,
-        agent_name: product.agentName || null,
-        translations: translations
-      };
-      const { error } = await sb.from('products').upsert(row, { onConflict: 'id' });
-      if (error) {
-        console.warn('Supabase upsertProduct خاتالىقى:', error.message);
-        return false;
+        const row = {
+          id: product.id,
+          name: product.name,
+          brand: product.brand || '',
+          category: product.category || '',
+          price: Number(product.price),
+          old_price: product.oldPrice ? Number(product.oldPrice) : null,
+          stock: Math.max(0, Number.isFinite(Number(product.stock)) ? Number(product.stock) : 0),
+          sales: product.sales || 0,
+          rating: product.rating || 5.0,
+          rating_count: product.ratingCount || 1,
+          image: product.image || '',
+          description: product.description || '',
+          badge: product.badge || '',
+          featured: !!product.featured,
+          approval_status: product.approvalStatus || 'تەستىقلاندى',
+          language_scope: product.languageScope || 'all',
+          merchant_badge: product.merchantBadge || 'ئىشەنچىلىك سودىگەر',
+          agent_id: product.agentId || null,
+          agent_name: product.agentName || null,
+          translations: translations
+        };
+        if (Array.isArray(translations.ug_reviews)) {
+          row.rating = approvedReviews.length
+            ? Number((approvedReviews.reduce((s, r) => s + Number(r.rating), 0) / approvedReviews.length).toFixed(1)) : 5.0;
+          row.rating_count = approvedReviews.length || 1;
+        }
+        if (data === null) {
+          const table = sb.from('products');
+          const { error } = typeof table.insert === 'function'
+            ? await table.insert(row) : await table.upsert(row, { onConflict: 'id' });
+          if (error) {
+            if (error.code === '23505' || /duplicate|conflict|already exists/i.test(error.message || '')) continue;
+            console.warn('Supabase upsertProduct:', error);
+            return false;
+          }
+          this.invalidateProductsCache();
+          return true;
+        }
+        const table = sb.from('products');
+        if (!data || typeof table.update !== 'function') {
+          console.warn('Supabase upsertProduct: conditional update unavailable');
+          return false;
+        }
+        let q = table.update(row).eq('id', product.id);
+        if (data.translations == null) {
+          if (typeof q.is !== 'function') {
+            console.warn('Supabase upsertProduct: null condition unavailable');
+            return false;
+          }
+          q = q.is('translations', null);
+        } else {
+          q = q.eq('translations', JSON.stringify(data.translations));
+        }
+        const { data: updatedRows, error: updateError } = await q.select('id');
+        if (updateError) {
+          console.warn('Supabase upsertProduct:', updateError);
+          return false;
+        }
+        if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+          this.invalidateProductsCache();
+          return true;
+        }
+        if (!Array.isArray(updatedRows)) {
+          console.warn('Supabase upsertProduct: invalid update response');
+          return false;
+        }
       }
-      this.invalidateProductsCache();
-      return true;
+      console.warn('Supabase upsertProduct: concurrent modification after 3 attempts', product.id);
+      return false;
     } catch (e) {
       console.warn('Supabase product ساقلاش خاتالىقى:', e);
       return false;

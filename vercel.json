@@ -6,6 +6,10 @@
       "destination": "/api/order-notify?channel=push"
     },
     {
+      "source": "/api/product-reviews",
+      "destination": "/api/product-share?channel=reviews"
+    },
+    {
       "source": "/api/social-broadcast",
       "destination": "/api/daily-broadcast?channel=social"
     },

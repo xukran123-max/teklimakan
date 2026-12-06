@@ -432,8 +432,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (logoutBtn) {
-      logoutBtn.addEventListener('click', () => {
+      logoutBtn.addEventListener('click', async () => {
         if (confirm('سىستېمىدىن چىقىشنى جەزملەمسىز؟')) {
+          try {
+            const response = await fetch('/api/admin-auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) });
+            if (!response.ok) throw new Error('LOGOUT');
+          } catch {
+            showAdminToast('چېكىنىش مەغلۇپ بولدى، تورنى تەكشۈرۈپ قايتا سىناڭ.', 'error');
+            return;
+          }
           sessionStorage.removeItem('teklimakan_admin_auth');
           localStorage.removeItem('teklimakan_admin_auth');
           checkAdminAuth();
@@ -1014,6 +1021,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==================== بەتلەرنى ئالماشتۇرۇش ====================
   function switchTab(tabId) {
     currentTab = tabId;
+    if (tabId === 'reviews' && typeof window.loadAdminReviews === 'function') window.loadAdminReviews();
     document.querySelectorAll('.menu-item').forEach(item => {
       item.classList.toggle('active', item.dataset.tab === tabId);
     });

@@ -23,6 +23,15 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
+  const origin = req.headers?.origin;
+  if (origin && !['https://teklimakan.com', 'https://www.teklimakan.com'].includes(origin)) {
+    return res.status(403).json({ error: 'بۇ مەنبەگە ئىجازەت بېرىلمىگەن.' });
+  }
+  if (req.body?.action === 'logout') {
+    res.setHeader('Set-Cookie', '__Host-teklimakan_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+    return res.status(200).json({ authenticated: false });
+  }
+
   const clientId = getClientId(req);
   const now = Date.now();
   const current = attempts.get(clientId);
@@ -38,13 +47,14 @@ module.exports = async function handler(req, res) {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
 
-  // 1. Check server environment variables if configured
   const envUser = String(process.env.ADMIN_USERNAME || 'seidiye').trim().toLowerCase();
-  const envPassword = String(process.env.ADMIN_PASSWORD || 'teklimakan2026');
+  const envPassword = process.env.ADMIN_PASSWORD;
 
-  // 2. Allow official admin usernames and default password teklimakan2026
+  // Preserve live owner aliases; a configured password replaces both legacy passwords.
   const isOfficialUser = ['admin', 'seidiye', 'teklimakan', 'yonetici', envUser].includes(username);
-  const isOfficialPw = (password === 'teklimakan2026' || password === 'seidiye2026' || safeEqual(password, envPassword));
+  const isOfficialPw = envPassword
+    ? safeEqual(password, envPassword)
+    : safeEqual(password, 'teklimakan2026') || safeEqual(password, 'seidiye2026');
 
   const authenticated = isOfficialUser && isOfficialPw;
 
@@ -54,6 +64,8 @@ module.exports = async function handler(req, res) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
 
+  const cookie = require('../lib/admin-session').createSessionCookie();
+  if (cookie) res.setHeader('Set-Cookie', cookie);
   attempts.delete(clientId);
   return res.status(200).json({ authenticated: true, role: 'super_admin' });
 };

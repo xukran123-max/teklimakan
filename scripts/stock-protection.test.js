@@ -7,6 +7,16 @@ const vm = require('node:vm');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('translation merge keeps ug_reviews authoritative on the server', () => {
+  const { mergeProductTranslations } = require('../js/supabase.js');
+  for (const value of [[], [{ id: 'REV-test', status: 'approved' }], null]) {
+    for (const local of [{}, { ug_reviews: [] }, { ug_reviews: [{ status: 'pending' }] }, { ug_reviews: null }]) {
+      assert.deepEqual(mergeProductTranslations({ ug_reviews: value }, local).ug_reviews, value);
+    }
+  }
+  assert.equal(Object.hasOwn(mergeProductTranslations({}, { ug_reviews: ['stale'] }), 'ug_reviews'), false);
+});
+
 test('translation merge protects saved social captions from stale or empty local data', () => {
   const { mergeProductTranslations } = require('../js/supabase.js');
   const remote = { ug: { name: 'ئەسلى' }, custom_social_caption_ug: 'ساقلانغان تېكىست', share_image_ug: 'card.jpg' };
@@ -24,6 +34,8 @@ test('translation merge protects saved social captions from stale or empty local
 function cloud(remote = {}, options = {}) {
   const calls = [];
   const warnings = [];
+  let reads = 0, writes = 0;
+  let missing = options.missing || false;
   const sb = {
     from(table) {
       calls.push({ table });
@@ -35,25 +47,44 @@ function cloud(remote = {}, options = {}) {
             assert.equal(id, 'p1');
             return { async maybeSingle() {
               if (options.readThrows) throw new Error('read failed');
-              return { data: options.missing ? null : { translations: remote }, error: options.readError || null };
+              reads++;
+              return { data: missing ? null : { translations: plain(remote) }, error: options.readError || null };
             } };
           } };
         },
         update(payload) {
           calls.push({ payload: plain(payload) });
-          return { eq(key, id) {
-            calls.push({ key, id });
-            return { async select(columns) {
+          const conditions = [];
+          const query = {
+            eq(key, id) { calls.push({ key, id }); conditions.push({ key, id }); return query; },
+            is(key, value) { calls.push({ key, is: value }); conditions.push({ key, is: value }); return query; },
+            async select(columns) {
               assert.equal(columns, 'id');
               if (options.writeThrows) throw new Error('write failed');
-              return {
-                data: Object.hasOwn(options, 'updateData') ? options.updateData : [{ id }],
-                error: options.writeError || null
-              };
-            } };
-          } };
+              writes++;
+              if (options.beforeUpdate) remote = options.beforeUpdate(remote, writes);
+              const condition = conditions.find(c => c.key === 'translations');
+              const matches = !condition || (Object.hasOwn(condition, 'is')
+                ? remote == null && condition.is === null
+                : JSON.stringify(remote) === condition.id);
+              const data = Object.hasOwn(options, 'updateData') ? options.updateData : matches ? [{ id: 'p1' }] : [];
+              if (data && data.length && !options.writeError && condition) remote = plain(payload.translations);
+              return { data, error: options.writeError || null };
+            }
+          };
+          if (options.noIs) delete query.is;
+          return query;
         },
-        async upsert(row) { calls.push({ row: plain(row) }); return { error: options.writeError }; }
+        insert: options.noInsert ? undefined : async function(row) {
+          calls.push({ row: plain(row), insert: true });
+          if (options.insertConflict) {
+            remote = plain(options.concurrentTranslations);
+            missing = false;
+            return { error: options.insertConflict };
+          }
+          return { error: options.writeError };
+        },
+        async upsert(row) { calls.push({ row: plain(row), upsert: true }); return { error: options.writeError }; }
       };
     }
   };
@@ -61,7 +92,7 @@ function cloud(remote = {}, options = {}) {
   const module = { exports: {} };
   vm.runInNewContext(read('js/supabase.js'), { window, module, console: { warn(...args) { warnings.push(args); } } });
   assert.equal(module.exports.TeklimakanSupabase, window.TeklimakanSupabase);
-  return { api: window.TeklimakanSupabase, calls, warnings };
+  return { api: window.TeklimakanSupabase, calls, warnings, get remote() { return remote; }, get reads() { return reads; }, get writes() { return writes; } };
 }
 
 test('patchProductFields writes only valid scalar fields and invalidates cache', async () => {
@@ -135,7 +166,7 @@ test('upsertProduct preserves remote translations and server metadata against om
     { ...Object.fromEntries(Object.keys(remote).map(key => [key, 'stale'])), share_image_ug: '', ug: { name: 'edited' } }]) {
     const { api, calls } = cloud(remote);
     assert.equal(await api.upsertProduct({ id: 'p1', stock: 'invalid', translations: local }), true);
-    const row = calls.find(call => call.row).row;
+    const row = calls.find(call => call.payload).payload;
     for (const key of Object.keys(remote).filter(key => key !== 'ug' && key !== 'custom')) {
       assert.deepEqual(row.translations[key], remote[key], key);
     }
@@ -145,10 +176,45 @@ test('upsertProduct preserves remote translations and server metadata against om
   }
   const { api, calls } = cloud(remote);
   await api.upsertProduct({ id: 'p1', stock: -4, translations: { share_image_ug: 'new.webp', ug: { name: 'edited' } } });
-  const row = calls.find(call => call.row).row;
+  const row = calls.find(call => call.payload).payload;
   assert.equal(row.translations.share_image_ug, 'new.webp');
   assert.deepEqual(row.translations.ug, { ...remote.ug, name: 'edited' });
   assert.equal(row.stock, 0);
+});
+
+test('upsertProduct recomputes moderated ratings despite stale local statistics', async () => {
+  const reviews = [{ id: 'REV-approved', status: 'approved', rating: 2 }];
+  const { api, calls } = cloud({ ug_reviews: reviews });
+  assert.equal(await api.upsertProduct({ id: 'p1', rating: 5, ratingCount: 1, translations: { ug_reviews: [] } }), true);
+  const row = calls.find(call => call.payload).payload;
+  assert.equal(row.rating, 2);
+  assert.equal(row.rating_count, 1);
+  assert.deepEqual(row.translations.ug_reviews, reviews);
+});
+
+test('upsertProduct averages only approved finite ratings and preserves statistics for unmanaged reviews', async () => {
+  for (const [reviews, rating, count] of [
+    [[null, { status: 'approved', rating: '2' }, { status: 'approved', rating: 3 }, { status: 'approved', rating: 3 }, { status: 'approved', rating: 'invalid' }, { status: 'pending', rating: 5 }, { status: 'rejected', rating: 5 }], 2.7, 3],
+    [[{ status: 'pending', rating: 2 }], 5, 1],
+    [null, 4, 7]
+  ]) {
+    const { api, calls } = cloud({ ug_reviews: reviews });
+    assert.equal(await api.upsertProduct({ id: 'p1', rating: 4, ratingCount: 7 }), true);
+    const row = calls.find(call => call.payload).payload;
+    assert.equal(row.rating, rating);
+    assert.equal(row.rating_count, count);
+  }
+});
+
+test('upsertProduct resets managed reviews with no approvals despite stale local ratings', async () => {
+  for (const reviews of [[], [{ status: 'pending', rating: 2 }], [{ status: 'rejected', rating: 2 }]]) {
+    const { api, calls } = cloud({ ug_reviews: reviews });
+    assert.equal(await api.upsertProduct({ id: 'p1', rating: 2, ratingCount: 3 }), true);
+    const row = calls.find(call => call.payload).payload;
+    assert.equal(row.rating, 5.0);
+    assert.equal(row.rating_count, 1);
+    assert.deepEqual(row.translations.ug_reviews, reviews);
+  }
 });
 
 test('upsertProduct aborts returned and thrown translation read errors without writes', async () => {
@@ -168,9 +234,97 @@ test('upsertProduct creates a product after a confirmed missing remote row', asy
   assert.equal(await api.upsertProduct({ id: 'p1', stock: '3', translations: { ug: { name: 'new' } } }), true);
   const rows = calls.filter(call => call.row);
   assert.equal(rows.length, 1);
+  assert.equal(rows[0].insert, true);
   assert.equal(rows[0].row.stock, 3);
   assert.deepEqual(rows[0].row.translations.ug, { name: 'new' });
   assert.equal(rows[0].row.translations.tr, undefined);
+});
+
+test('upsertProduct falls back to upsert only for clients without insert', async () => {
+  const { api, calls } = cloud({}, { missing: true, noInsert: true });
+  assert.equal(await api.upsertProduct({ id: 'p1' }), true);
+  assert.equal(calls.find(call => call.row).upsert, true);
+});
+
+test('upsertProduct retries missing-row insert conflicts and preserves concurrent reviews and translations', async () => {
+  for (const insertConflict of [{ code: '23505' }, { message: 'Duplicate key' }, { message: 'Conflict' }, { message: 'Row already exists' }]) {
+    const reviews = [{ id: 'REV-concurrent', status: 'approved', rating: 4 }, { id: 'REV-pending', status: 'pending', rating: 1 }];
+    const concurrentTranslations = { ug_reviews: reviews, tr: { name: 'concurrent' }, system_flag: 2 };
+    const h = cloud({}, { missing: true, insertConflict, concurrentTranslations });
+    h.api._productsCache = 'cached';
+    assert.equal(await h.api.upsertProduct({ id: 'p1', rating: 2, ratingCount: 3, translations: { ug: { name: 'edited' }, ug_reviews: [] } }), true);
+    assert.equal(h.reads, 2);
+    assert.equal(h.writes, 1);
+    assert.equal(h.calls.filter(c => c.insert).length, 1);
+    assert.equal(h.calls.some(c => c.upsert), false);
+    assert.deepEqual(h.remote.ug_reviews, reviews);
+    assert.deepEqual(h.remote.tr, concurrentTranslations.tr);
+    assert.equal(h.remote.system_flag, 2);
+    assert.equal(h.remote.ug.name, 'edited');
+    const row = h.calls.find(c => c.payload).payload;
+    assert.equal(row.rating, 4);
+    assert.equal(row.rating_count, 1);
+    assert.equal(h.api._productsCache, null);
+  }
+});
+
+test('upsertProduct stops on non-conflict insert errors without invalidating cache', async () => {
+  const h = cloud({}, { missing: true, writeError: { code: '42501', message: 'permission denied' } });
+  h.api._productsCache = 'cached';
+  assert.equal(await h.api.upsertProduct({ id: 'p1' }), false);
+  assert.equal(h.reads, 1);
+  assert.equal(h.calls.filter(c => c.insert).length, 1);
+  assert.equal(h.calls.some(c => c.upsert), false);
+  assert.equal(h.api._productsCache, 'cached');
+});
+
+test('upsertProduct retries concurrent approval and new pending review without losing either', async () => {
+  const pending = { id: 'REV-existing', status: 'pending' };
+  const approved = { ...pending, status: 'approved', moderatedAt: '2026-12-06T12:00:00Z' };
+  const added = { id: 'REV-new', status: 'pending' };
+  const remote = { ug_reviews: [pending], tr: { name: 'original' }, system_flag: 1 };
+  const h = cloud(remote, { beforeUpdate(value, attempt) {
+    return attempt === 1 ? { ...value, ug_reviews: [approved, added], tr: { name: 'concurrent' }, system_flag: 2 } : value;
+  } });
+  h.api._productsCache = 'cached';
+  assert.equal(await h.api.upsertProduct({ id: 'p1', translations: { ug: { name: 'edited' }, ug_reviews: [pending] } }), true);
+  assert.equal(h.reads, 2);
+  assert.equal(h.writes, 2);
+  assert.deepEqual(h.remote.ug_reviews, [approved, added]);
+  assert.deepEqual(h.remote.tr, { name: 'concurrent' });
+  assert.equal(h.remote.system_flag, 2);
+  assert.equal(h.remote.ug.name, 'edited');
+  assert.equal(h.api._productsCache, null);
+  assert.equal(h.calls.some(c => c.row), false);
+});
+
+test('upsertProduct stops after three conflicts without overwriting or invalidating cache', async () => {
+  const h = cloud({ ug_reviews: [{ id: 'REV-existing', status: 'approved' }] }, {
+    beforeUpdate(value, attempt) { return { ...value, system_revision: attempt }; }
+  });
+  h.api._productsCache = 'cached';
+  h.api._productsCacheTime = 123;
+  assert.equal(await h.api.upsertProduct({ id: 'p1', translations: { ug: { name: 'stale' } } }), false);
+  assert.equal(h.reads, 3);
+  assert.equal(h.writes, 3);
+  assert.deepEqual(h.remote, { ug_reviews: [{ id: 'REV-existing', status: 'approved' }], system_revision: 3 });
+  assert.equal(h.api._productsCache, 'cached');
+  assert.equal(h.api._productsCacheTime, 123);
+  assert.ok(h.warnings.length);
+  assert.equal(h.calls.some(c => c.row), false);
+});
+
+test('upsertProduct handles null translations and fails safely on unsupported conditions and write errors', async () => {
+  const h = cloud(null);
+  assert.equal(await h.api.upsertProduct({ id: 'p1', translations: { ug: { name: 'edited' } } }), true);
+  assert.ok(h.calls.some(c => c.key === 'translations' && c.is === null));
+  for (const options of [{ noIs: true }, { writeError: { message: 'failed' } }, { writeThrows: true }, { updateData: null }]) {
+    const h = cloud(null, options);
+    h.api._productsCache = 'cached';
+    assert.equal(await h.api.upsertProduct({ id: 'p1' }), false);
+    assert.equal(h.api._productsCache, 'cached');
+    assert.equal(h.calls.some(c => c.row), false);
+  }
 });
 
 test('productPatchPayload ignores inherited properties', () => {

@@ -62,7 +62,7 @@ function mergeProductTranslations(remoteTranslations = {}, localTranslations = {
   else delete translations.ug_reviews;
   for (const key of Object.keys(remote)) {
     if (key === 'tr' || key === 'en' || key === 'share_image_tr' || key === 'custom_social_caption_ug' ||
-        /^(system_|last_social_|last_push_)/.test(key) ||
+        /^(system_|last_social_|last_push_|last_pushed_)/.test(key) ||
         (key === 'share_image_ug' && !(typeof local[key] === 'string' && local[key].trim()))) {
       translations[key] = remote[key];
     }

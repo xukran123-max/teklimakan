@@ -1394,6 +1394,11 @@ function initTeklimakanApp() {
   }
 
   // ==================== تاۋار كارتىلىرىنى ھاسىللاش (Single Product Card) ====================
+  function formatCleanProductTitle(name) {
+    const title = String(name ?? '').replace(/\(\s*(?:\d+(?:[.,]\d+)?\s*(?:kg|mg|ml|g|l|كىلوگرام|كىلو|گراملىق|گرام|مىللىگرام|مىللىلىتىر|لىتىر|دانە|بولاق|قۇتا|قاچا|شىشە|بوتۇلكا|خالتا|توم|ئورالما|يۈرۈشلۈك)(?:\s+(?:ئەينەك شىشە|بولاق|قۇتا|قاچا|شىشە|بوتۇلكا|خالتا|توم|ئورالما|يۈرۈشلۈك))?|گراملىق)\s*\)/giu, '').replace(/\s{2,}/g, ' ').trim();
+    return title || String(name ?? '').trim();
+  }
+
   function formatCardUnitLabel(product) {
     const rawUnit = product?.translations?.ug?.unit || product?.unit || product?.translations?.unit || '';
     if (typeof rawUnit !== 'string' || rawUnit === 'custom') return '';
@@ -1442,11 +1447,15 @@ function initTeklimakanApp() {
       return /[\u0600-\u06ff]/.test(text) && !/[<>\p{Script=Latin}]/u.test(text) ? text : fallback;
     };
     const unit = product.translations?.ug?.unit || product.unit || '';
-    const measurement = /\d+(?:[.,]\d+)?\s*(?:kg|mg|ml|g|l|كىلوگرام|گرام|مىللىگرام|مىللىلىتىر|لىتىر|دانە)(?![\p{L}])/iu;
+    const measurement = /\d+(?:[.,]\d+)?\s*(?:kg|mg|ml|g|l|كىلوگرام|كىلو|گراملىق|گرام|مىللىگرام|مىللىلىتىر|لىتىر|دانە|بولاق|قۇتا|قاچا|شىشە|بوتۇلكا|خالتا|توم|ئورالما|يۈرۈشلۈك)(?![\p{L}])/iu;
     const match = String(product.name || '').match(measurement) || String(unit).match(measurement);
     const units = { kg: 'كىلوگرام', mg: 'مىللىگرام', ml: 'مىللىلىتىر', g: 'گرام', l: 'لىتىر' };
-    const amount = match ? match[0].replace(/(kg|mg|ml|g|l)$/i, token => ' ' + units[token.toLowerCase()]).replace(/\s+/g, ' ').trim() : '1 دانە';
-    const packaging = formatCardUnitLabel({ name: '', unit }).match(/ئەينەك شىشە|شىشە|قۇتا|بوتۇلكا|ئورالما|يۈرۈشلۈك|خالتا/);
+    const amount = match ? match[0].replace(/(kg|mg|ml|g|l)$/i, token => ' ' + units[token.toLowerCase()]).replace(/گراملىق$/u, 'گرام').replace(/كىلو$/u, 'كىلوگرام').replace(/\s+/g, ' ').trim()
+      : /^(?:kg|كىلوگرام|كىلو)$/iu.test(String(unit).trim()) ? '1 كىلوگرام'
+      : /گراملىق/u.test(String(unit)) || /گراملىق/u.test(String(product.name || '')) ? 'گراملىق' : '1 دانە';
+    const packagingPattern = /ئەينەك شىشە|شىشە|بولاق|قۇتا|قاچا|بوتۇلكا|ئورالما|يۈرۈشلۈك|خالتا|توم/;
+    const packaging = formatCardUnitLabel({ name: '', unit }).match(packagingPattern)
+      || formatCardUnitLabel({ name: '', unit: product.name || '' }).match(packagingPattern);
     return {
       feature: cleanUyghur(i18n?.getBadgeName?.(product.badge) || product.badge, 'تەبىئىي'),
       amount,
@@ -1470,6 +1479,7 @@ function initTeklimakanApp() {
 
 
   function createSingleProductCard(product, i18n, store) {
+    const cleanTitle = formatCleanProductTitle(product.name);
     const card = document.createElement('div');
     card.className = `product-card ${window.spotlightProductId === product.id ? 'deal-spotlight-active' : ''}`;
     card.dataset.id = product.id;
@@ -1514,12 +1524,11 @@ function initTeklimakanApp() {
 
     const formattedPrice = store.formatPrice(product.price);
     const formattedOldPrice = product.oldPrice ? store.formatPrice(product.oldPrice) : null;
-    const cardUnit = escapeStorefrontHtml(formatCardUnitLabel(product));
     const isWish = store.isInWishlist(product.id);
 
     card.innerHTML = `
-      <div class="product-card-thumb" title="${escapeStorefrontHtml(product.name)} - ${i18n.t('quickView')}">
-        <img src="${escapeStorefrontHtml(storefrontImageUrl(product.image))}" alt="${escapeStorefrontHtml(product.name)}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
+      <div class="product-card-thumb" title="${escapeStorefrontHtml(cleanTitle)} - ${i18n.t('quickView')}">
+        <img src="${escapeStorefrontHtml(storefrontImageUrl(product.image))}" alt="${escapeStorefrontHtml(cleanTitle)}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
         <div class="image-shield-overlay"></div>
         <div class="product-badges">
           ${badgeHtml}
@@ -1532,8 +1541,7 @@ function initTeklimakanApp() {
         </button>
       </div>
       <div class="product-card-body">
-        <h3 class="product-title" title="${escapeStorefrontHtml(product.name)}">${escapeStorefrontHtml(product.name)}</h3>
-        <div class="product-unit-line">${cardUnit}</div>
+        <h3 class="product-title" title="${escapeStorefrontHtml(cleanTitle)}">${escapeStorefrontHtml(cleanTitle)}</h3>
 
         ${statusHtml}
 
@@ -1589,6 +1597,7 @@ function initTeklimakanApp() {
     track.className = 'showcase-shelf-track';
 
     shelf.products.forEach(product => {
+      const cleanTitle = escapeStorefrontHtml(formatCleanProductTitle(product.name));
       const card = document.createElement('div');
       card.className = 'shelf-product-card';
       card.dataset.id = product.id;
@@ -1622,7 +1631,7 @@ function initTeklimakanApp() {
 
       card.innerHTML = `
         <div class="shelf-card-thumb-wrap">
-          <img class="shelf-card-img" src="${product.image || 'images/default_product.jpg'}" alt="${product.name}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
+          <img class="shelf-card-img" src="${product.image || 'images/default_product.jpg'}" alt="${cleanTitle}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
           ${wishHtml}
         </div>
         ${stripText ? `<div class="shelf-card-strip ${stripColorClass}"><span class="strip-text">${stripText}</span></div>` : ''}
@@ -1637,7 +1646,7 @@ function initTeklimakanApp() {
               }
               return `<div class="shelf-card-brand"><span dir="auto">${bName}</span>${verifiedHtml}</div>`;
             })()}
-            <h4 class="shelf-card-title" title="${product.name}">${product.name}</h4>
+            <h4 class="shelf-card-title" title="${cleanTitle}">${cleanTitle}</h4>
           </div>
 
           <div>
@@ -2997,6 +3006,7 @@ function initTeklimakanApp() {
     const formattedOldPrice = oldPrice ? window.appStore.formatPrice(oldPrice) : null;
 
     const specs = extractProductSpecs(product, window.appI18n);
+    const cleanTitle = formatCleanProductTitle(product.name);
     const specsHtml = `<div class="qv-specs-grid" dir="rtl">${[
       ['مەھسۇلات ئالاھىدىلىكى', specs.feature], ['مىقدارى', specs.amount],
       ['ئورالمىسى', specs.packaging], ['تۈرى', specs.category]
@@ -3016,9 +3026,10 @@ function initTeklimakanApp() {
         </div></div>
         <div class="qv-similar-track">${similarProducts.map(raw => {
           const p = window.appStore.getLocalizedProduct(raw, 'ug');
-          return `<article class="qv-similar-card" data-id="${escapeStorefrontHtml(p.id)}" tabindex="0" aria-label="${escapeStorefrontHtml(p.name)}">
-            <div class="qv-similar-thumb"><img src="${escapeStorefrontHtml(storefrontImageUrl(p.image))}" alt="${escapeStorefrontHtml(p.name)}" loading="lazy"></div>
-            <h4>${escapeStorefrontHtml(p.name)}</h4><strong>${escapeStorefrontHtml(window.appStore.formatPrice(p.price))}</strong>
+          const similarTitle = escapeStorefrontHtml(formatCleanProductTitle(p.name));
+          return `<article class="qv-similar-card" data-id="${escapeStorefrontHtml(p.id)}" tabindex="0" aria-label="${similarTitle}">
+            <div class="qv-similar-thumb"><img src="${escapeStorefrontHtml(storefrontImageUrl(p.image))}" alt="${similarTitle}" loading="lazy"></div>
+            <h4>${similarTitle}</h4><strong>${escapeStorefrontHtml(window.appStore.formatPrice(p.price))}</strong>
             <div class="qv-similar-bottom">${Number(p.stock) >= 2 && Number(p.price) > 0 ? '<span class="promo-second-pill">2-سى %50</span>' : ''}
             <button type="button" class="qv-similar-add-btn" data-id="${escapeStorefrontHtml(p.id)}" aria-label="سېۋەتكە قوشۇش">+</button></div>
           </article>`;
@@ -3075,7 +3086,7 @@ function initTeklimakanApp() {
     modalBody.innerHTML = `
       <div class="quick-view-grid">
         <div class="quick-view-media" style="position: relative;">
-          <img src="${escapeStorefrontHtml(storefrontImageUrl(product.image))}" alt="${escapeStorefrontHtml(product.name)}" class="protected-img" onerror="this.onerror=null; this.src='images/default_product.jpg'">
+          <img src="${escapeStorefrontHtml(storefrontImageUrl(product.image))}" alt="${escapeStorefrontHtml(cleanTitle)}" class="protected-img" onerror="this.onerror=null; this.src='images/default_product.jpg'">
           <div class="image-shield-overlay"></div>
           <div class="image-protection-watermark"><i class="fas fa-shield-alt"></i> Teklimakan.com</div>
         </div>
@@ -3088,7 +3099,7 @@ function initTeklimakanApp() {
             ${getAgentBadgeHtml(product, false)}
           </div>
 
-          <h3 style="font-size: 1.25rem; font-weight: 800; line-height: 1.4; margin-bottom: 0.75rem;">${escapeStorefrontHtml(product.name)}</h3>
+          <h3 style="font-size: 1.25rem; font-weight: 800; line-height: 1.4; margin-bottom: 0.75rem;">${escapeStorefrontHtml(cleanTitle)}</h3>
           ${specsHtml}
           
           <div style="display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.85rem; flex-wrap: wrap;">
@@ -10931,6 +10942,7 @@ ${text}
     const addToCartText = 'سېۋەتكە سېلىش';
 
     container.innerHTML = prods.map(p => {
+      const cleanTitle = escapeStorefrontHtml(formatCleanProductTitle(p.name));
       const origPrice = p.originalPrice || p.price;
       const flashPrice = p.price;
       const discPct = p.flashDiscountPercent || flash.discountPercentage || 20;
@@ -10939,9 +10951,9 @@ ${text}
         <div class="flash-sale-product-card" data-product-id="${escapeStorefrontHtml(p.id)}">
           <span class="flash-sale-badge-corner" dir="ltr">-${discPct}%</span>
           <div class="flash-sale-card-img-wrap" data-id="${escapeStorefrontHtml(p.id)}" onclick="openQuickView(this.dataset.id)">
-            <img src="${escapeStorefrontHtml(storefrontImageUrl(p.image))}" alt="${escapeStorefrontHtml(p.name)}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
+            <img src="${escapeStorefrontHtml(storefrontImageUrl(p.image))}" alt="${cleanTitle}" loading="lazy" onerror="this.onerror=null; this.src='images/default_product.jpg'">
           </div>
-          <h4 class="flash-sale-card-title" data-id="${escapeStorefrontHtml(p.id)}" onclick="openQuickView(this.dataset.id)" title="${escapeStorefrontHtml(p.name)}">${escapeStorefrontHtml(p.name)}</h4>
+          <h4 class="flash-sale-card-title" data-id="${escapeStorefrontHtml(p.id)}" onclick="openQuickView(this.dataset.id)" title="${cleanTitle}">${cleanTitle}</h4>
           <div class="flash-sale-card-prices">
             <span class="flash-sale-price-current">${escapeStorefrontHtml(window.appStore.formatPrice(flashPrice))}</span>
             <span class="flash-sale-price-old">${escapeStorefrontHtml(window.appStore.formatPrice(origPrice))}</span>

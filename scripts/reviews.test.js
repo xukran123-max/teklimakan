@@ -419,7 +419,7 @@ test('review UI integration preserves UTF-8 Uyghur labels, RTL, inherited fonts 
 function storefrontCards(product, products = [product]) {
   const source = read('js/app.js');
   new vm.Script(source, { filename: 'js/app.js' });
-  const names = ['escapeStorefrontHtml', 'storefrontImageUrl', 'secondItemPromoTotals', 'extractProductSpecs', 'selectSimilarProducts', 'quickBuyPricing', 'formatCardUnitLabel', 'productDiscountPercent', 'approvedProductReviewStats', 'getMerchantBadgeHtml', 'getAgentBadgeHtml', 'createSingleProductCard', 'createShowcaseShelfElement', 'openQuickView'];
+  const names = ['escapeStorefrontHtml', 'storefrontImageUrl', 'secondItemPromoTotals', 'formatCleanProductTitle', 'extractProductSpecs', 'selectSimilarProducts', 'quickBuyPricing', 'formatCardUnitLabel', 'productDiscountPercent', 'approvedProductReviewStats', 'getMerchantBadgeHtml', 'getAgentBadgeHtml', 'createSingleProductCard', 'createShowcaseShelfElement', 'openQuickView'];
   const functions = names.map(name => {
     const start = source.indexOf(`function ${name}(`);
     assert.ok(start >= 0, name);
@@ -552,6 +552,96 @@ test('second-item totals normalize quantities and round each monetary amount', (
   assert.deepEqual(JSON.parse(JSON.stringify(context.secondItemPromoTotals(101, 2))), { gross: 202, savings: 51, net: 151, discountedUnits: 1 });
 });
 
+test('clean product titles remove measurement tags while preserving meaningful parentheses and safe fallbacks', () => {
+  const { formatCleanProductTitle: clean } = storefrontCards(cardProduct()).context;
+  for (const tag of [
+    '500g', '25ml', '250g', '100g', '500ml', '30 دانە', '5L', '1kg', '1.5kg', '1,5kg',
+    '500 گرام', '250 گرام قۇتا', 'گراملىق', '2mg', '1 كىلوگرام', '1 كىلو',
+    '20 مىللىگرام', '25 مىللىلىتىر', '5 لىتىر', '2 بولاق', '2 قۇتا', '2 قاچا',
+    '2 شىشە', '2 بوتۇلكا', '2 خالتا', '2 توم', '2 ئورالما', '2 يۈرۈشلۈك',
+    '250 گراملىق', '250 گرام ئەينەك شىشە', ' 500 G '
+  ]) {
+    assert.equal(clean(`مەھسۇلات (${tag})`), 'مەھسۇلات', tag);
+    assert.equal(clean(`(${tag}) مەھسۇلات`), 'مەھسۇلات', tag);
+  }
+  assert.equal(clean('  مەھسۇلات  (250g)   (500ml)  '), 'مەھسۇلات');
+  assert.equal(clean('مەھسۇلات (تەكلىماكان) (يېڭى نەشرى) (250g)'), 'مەھسۇلات (تەكلىماكان) (يېڭى نەشرى)');
+  for (const title of ['مەھسۇلات (2026)', 'مەھسۇلات (ساپ)', 'مەھسۇلات (250)', 'مەھسۇلات (250g/قۇتا)', 'مەھسۇلات (250g يېڭى نەشرى)', 'مەھسۇلات 250g']) {
+    assert.equal(clean(title), title);
+  }
+  assert.equal(clean(' (500g) '), '(500g)');
+  assert.equal(clean('(گراملىق)'), '(گراملىق)');
+  for (const value of ['', '   ', null, undefined]) assert.equal(clean(value), '');
+  assert.equal(clean(123), '123');
+});
+
+test('clean titles are escaped across storefront, shelf, modal and similar cards without mutating raw data', () => {
+  const product = cardProduct({ name: 'مەھسۇلات "<ساپ>" (250g)' });
+  const similar = cardProduct({ id: 'similar', name: 'ئوخشاش "<ساپ>" (5L)' });
+  const before = JSON.stringify([product, similar]);
+  const b = storefrontCards(product, [product, similar]);
+  const title = 'مەھسۇلات &quot;&lt;ساپ&gt;&quot;';
+  for (const html of [b.card(), b.shelf(), b.modal()]) {
+    assert.ok(html.includes(`alt="${title}"`));
+    assert.ok(html.includes(`>${title}</h`));
+    assert.doesNotMatch(html, /<ساپ>/);
+  }
+  const modal = b.modal();
+  const similarHtml = modal.match(/<article class="qv-similar-card"[\s\S]*?<\/article>/)[0];
+  assert.match(similarHtml, /aria-label="ئوخشاش &quot;&lt;ساپ&gt;&quot;"/);
+  assert.match(similarHtml, /alt="ئوخشاش &quot;&lt;ساپ&gt;&quot;"/);
+  assert.match(similarHtml, /<h4>ئوخشاش &quot;&lt;ساپ&gt;&quot;<\/h4>/);
+  assert.doesNotMatch(similarHtml, /5L/);
+  assert.equal(JSON.stringify([product, similar]), before);
+});
+
+test('QuickView keeps raw name and unit measurements in four RTL spec boxes beneath clean titles', () => {
+  for (const [tag, amount] of [['250g', '250 گرام'], ['5L', '5 لىتىر'], ['30 دانە', '30 دانە']]) {
+    for (const inName of [true, false]) {
+      const product = cardProduct({ name: inName ? `مەھسۇلات (${tag})` : 'مەھسۇلات', unit: inName ? '' : `(${tag})` });
+      const before = JSON.stringify(product);
+      const html = storefrontCards(product).modal();
+      assert.match(html, /<h3 style="[^"]*">مەھسۇلات<\/h3>/);
+      assert.match(html, /alt="مەھسۇلات" class="protected-img"/);
+      assert.match(html, /class="qv-specs-grid" dir="rtl"/);
+      assert.equal((html.match(/class="qv-spec-box"/g) || []).length, 4);
+      assert.ok(html.includes(`<small>مىقدارى</small><strong>${amount}</strong>`));
+      if (!inName) assert.ok(html.includes(` / <bdi>(${tag})</bdi>`));
+      assert.equal(JSON.stringify(product), before);
+    }
+  }
+});
+
+test('QuickView retains packaging and legacy amount units beneath clean titles', () => {
+  for (const [name, unit, amount, packaging] of [
+    ['مەھسۇلات (250g)', 'قاچا', '250 گرام', 'قاچا'],
+    ['مەھسۇلات (2 توم)', 'توم', '2 توم', 'توم'],
+    ['مەھسۇلات (250 گراملىق)', '', '250 گرام', 'ئەسلى ئورالما'],
+    ['مەھسۇلات (2 توم)', '', '2 توم', 'توم'],
+    ['مەھسۇلات (2 قاچا)', '', '2 قاچا', 'قاچا'],
+    ['مەھسۇلات (گراملىق)', '', 'گراملىق', 'ئەسلى ئورالما'],
+    ['مەھسۇلات (1.5 كىلو)', '', '1.5 كىلوگرام', 'ئەسلى ئورالما'],
+    ...['بولاق', 'قۇتا', 'شىشە', 'بوتۇلكا', 'خالتا', 'ئورالما', 'يۈرۈشلۈك'].map(packaging =>
+      [`مەھسۇلات (2 ${packaging})`, '', `2 ${packaging}`, packaging]),
+    ['مەھسۇلات (250 گرام ئەينەك شىشە)', '', '250 گرام', 'ئەينەك شىشە'],
+    ['مەھسۇلات (2 قاچا)', 'گراملىق', '2 قاچا', 'قاچا'],
+    ['مەھسۇلات', 'kg', '1 كىلوگرام', 'ئەسلى ئورالما'],
+    ['مەھسۇلات', 'قۇتا (گراملىق)', 'گراملىق', 'قۇتا']
+  ]) {
+    const product = cardProduct({ name, unit });
+    const before = JSON.stringify(product);
+    const view = storefrontCards(product);
+    const specs = view.context.extractProductSpecs(product);
+    assert.equal(specs.amount, amount);
+    assert.equal(specs.packaging, packaging);
+    const html = view.modal();
+    assert.match(html, /<h3 style="[^"]*">مەھسۇلات<\/h3>/);
+    assert.ok(html.includes(`<small>مىقدارى</small><strong>${amount}</strong>`));
+    assert.ok(html.includes(`<small>ئورالمىسى</small><strong>${packaging}</strong>`));
+    assert.equal(JSON.stringify(product), before);
+  }
+});
+
 test('spec extraction localizes measurements and legacy packaging without leaking Turkish or HTML', () => {
   const { context } = storefrontCards(cardProduct());
   const i18n = { getCategoryName: () => 'يېمەكلىك', getBadgeName: value => value };
@@ -565,6 +655,20 @@ test('spec extraction localizes measurements and legacy packaging without leakin
   assert.doesNotMatch(JSON.stringify(fallback), /[<>]|Kutu|Gıda/);
   assert.equal(context.escapeStorefrontHtml('<شىشە>"&\''), '&lt;شىشە&gt;&quot;&amp;&#39;');
   assert.equal(context.extractProductSpecs({ unit: '1g', translations: { ug: { unit: '2mg ئورالما' } } }).amount, '2 مىللىگرام');
+  for (const unit of ['قاچا', 'توم']) assert.equal(context.extractProductSpecs({ unit }).packaging, unit);
+  for (const unit of ['kg', ' KG ', 'كىلوگرام', 'كىلو']) assert.equal(context.extractProductSpecs({ unit }).amount, '1 كىلوگرام');
+  assert.equal(context.extractProductSpecs({ unit: 'قۇتا (گراملىق)' }).amount, 'گراملىق');
+  for (const [product, amount, packaging] of [
+    [{ name: 'مەھسۇلات (گراملىق)', unit: 'قۇتا' }, 'گراملىق', 'قۇتا'],
+    [{ name: 'زەپە (2 شىشە)', unit: 'گراملىق' }, '2 شىشە', 'شىشە']
+  ]) {
+    const specs = context.extractProductSpecs(product);
+    assert.equal(specs.amount, amount);
+    assert.equal(specs.packaging, packaging);
+  }
+  assert.equal(context.extractProductSpecs({ name: 'مەھسۇلات (250g)', unit: 'kg' }).amount, '250 گرام');
+  assert.equal(context.extractProductSpecs({ unit: 'kg', translations: { ug: { unit: 'گراملىق' } } }).amount, 'گراملىق');
+  assert.equal(context.extractProductSpecs().amount, '1 دانە');
 });
 
 test('similar product selection prioritizes category, rejects unavailable/unapproved entries and respects limits without mutation', () => {
@@ -747,7 +851,8 @@ test('approved product review statistics handle missing arrays, invalid ratings 
 test('product cards with normal stock omit repeated metadata and legacy fake reviews', () => {
   const html = storefrontCards(cardProduct()).card();
   assert.doesNotMatch(html, /product-category-row|product-category-tag|getMerchantBadgeHtml|ئىشەنچىلىك سودىگەر|product-merchant-tag|product-agent-badge|سېتىلغىنى|ئامباردا بار:|\(38 باھا\)|product-rating|product-stock-bar/);
-  for (const value of ['product-card-thumb', 'product-wish-btn', 'product-share-btn', 'product-title', 'سىناق مەھسۇلاتى', 'current-price', '₺25.00', 'دانە', 'original-price', '₺30.00', 'product-card-actions', 'btn-add-cart', 'سېۋەتكە قوشۇش']) assert.ok(html.includes(value), value);
+  for (const value of ['product-card-thumb', 'product-wish-btn', 'product-share-btn', 'product-title', 'سىناق مەھسۇلاتى', 'current-price', '₺25.00', 'original-price', '₺30.00', 'product-card-actions', 'btn-add-cart', 'سېۋەتكە قوشۇش']) assert.ok(html.includes(value), value);
+  assert.doesNotMatch(html, /product-unit-line/);
 });
 
 test('product cards render only real approved ratings, with priority over stock warnings', () => {
@@ -785,7 +890,7 @@ test('quick view detail modal retains complete metadata, exact stock, actions an
   assert.match(storefrontCards(cardProduct({ stock: 0 })).modal(), /ئامباردا يوق/);
   assert.doesNotMatch(html, /\uFFFD/);
   assert.match(read('index.html'), /<html[^>]*dir="rtl"/);
-  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v7/);
+  assert.match(read('index.html'), /js\/app\.js\?v=20261206_v8/);
   assert.match(read('css/fonts.css'), /Noto Naskh Arabic/);
 });
 
@@ -822,10 +927,13 @@ test('product discounts round numeric prices and suppress invalid or small disco
   ]) assert.equal(discount(price, oldPrice), expected);
 });
 
-test('storefront cards separate clean units below titles and render only current and optional old prices without pills', () => {
+test('storefront cards show clean titles without unit lines and only current and optional old prices without pills', () => {
   const product = cardProduct({ name: 'مەھسۇلات (250g)', unit: 'قۇتا (250g)', price: 280, oldPrice: 350 });
   const html = storefrontCards(product).card();
-  assert.match(html, /<h3 class="product-title"[^>]*>مەھسۇلات \(250g\)<\/h3>\s*<div class="product-unit-line">قۇتا<\/div>/);
+  assert.match(html, /<h3 class="product-title" title="مەھسۇلات">مەھسۇلات<\/h3>/);
+  assert.match(html, /class="product-card-thumb" title="مەھسۇلات - /);
+  assert.match(html, /alt="مەھسۇلات"/);
+  assert.doesNotMatch(html, /product-unit-line|250g/);
   const pricing = html.match(/<div class="product-pricing">([\s\S]*?)<\/div>/)[1];
   assert.match(pricing, /<span class="current-price">₺280\.00<\/span>/);
   assert.match(pricing, /<span class="original-price">₺350\.00<\/span>/);
@@ -833,9 +941,12 @@ test('storefront cards separate clean units below titles and render only current
   assert.equal(pricing.replace(/<[^>]*>/g, '').trim().replace(/\s+/g, ' '), '₺280.00 ₺350.00');
   assert.doesNotMatch(pricing.replace(/<[^>]*>/g, ''), /\/|قۇتا|250g/);
   assert.doesNotMatch(pricing, /unit-text|<small/);
-  assert.match(storefrontCards(cardProduct({ unit: '' })).card(), /<div class="product-unit-line"><\/div>/);
-  assert.match(storefrontCards(cardProduct({ unit: '<شىشە>' })).card(), /&lt;شىشە&gt;/);
+  assert.doesNotMatch(storefrontCards(cardProduct({ unit: '' })).card(), /product-unit-line/);
+  assert.doesNotMatch(storefrontCards(cardProduct({ unit: '<شىشە>' })).card(), /product-unit-line|<شىشە>|&lt;شىشە&gt;/);
   const shelf = storefrontCards(product).shelf();
+  assert.match(shelf, /class="shelf-card-title" title="مەھسۇلات">مەھسۇلات<\/h4>/);
+  assert.match(shelf, /class="shelf-card-img"[^>]*alt="مەھسۇلات"/);
+  assert.doesNotMatch(shelf, /250g/);
   const shelfPricing = shelf.match(/<div class="shelf-card-pricing">([\s\S]*?)<\/div>/)[1];
   assert.match(shelfPricing, /<span class="shelf-card-price number-latin">₺280\.00<\/span>/);
   assert.match(shelfPricing, /<span class="shelf-card-old-price number-latin">₺350\.00<\/span>/);

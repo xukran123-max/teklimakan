@@ -188,7 +188,7 @@ test('storefront and admin load current shared CSS and JavaScript versions', () 
     assert.equal(html.match(/css\/style\.css\?v=([^"']+)/)[1], '20261206_v3');
     assert.equal(html.match(/js\/store\.js\?v=([^"']+)/)[1], '20261206_v5');
   }
-  assert.ok(read('index.html').includes('js/app.js?v=20261206_v7'));
+  assert.ok(read('index.html').includes('js/app.js?v=20261206_v8'));
   assert.ok(read('seidiye.html').includes('js/admin.js?v=20261206_v3'));
 });
 
@@ -345,12 +345,15 @@ test('flash UI has LTR numbers, escaped product fields, image fallback and curre
   assert.ok(app.includes('dir="ltr">-${discPct}%'));
   assert.ok(app.includes('class="qv-flash-pill" dir="rtl">⚡ بۈگۈنكى <bdi dir="ltr">'));
   const cards = app.slice(app.indexOf('  function renderFlashProductsCards('), app.indexOf('\n  window.openProductQuickView'));
-  assert.ok(cards.includes('${escapeStorefrontHtml(p.name)}'));
+  assert.ok(cards.includes('const cleanTitle = escapeStorefrontHtml(formatCleanProductTitle(p.name));'));
+  assert.ok(cards.includes('alt="${cleanTitle}"'));
+  assert.ok(cards.includes('title="${cleanTitle}">${cleanTitle}</h4>'));
+  assert.ok(!cards.includes('${escapeStorefrontHtml(p.name)}'));
   assert.ok(cards.includes('onclick="openQuickView(this.dataset.id)"'));
   assert.ok(cards.includes('data-id="${escapeStorefrontHtml(p.id)}"'));
   assert.ok(cards.includes("onerror=\"this.onerror=null; this.src='images/default_product.jpg'\""));
   assert.ok(html.includes('js/store.js?v=20261206_v5'));
-  assert.ok(html.includes('js/app.js?v=20261206_v7'));
+  assert.ok(html.includes('js/app.js?v=20261206_v8'));
   assert.ok(read('seidiye.html').includes('js/store.js?v=20261206_v5'));
   for (const file of ['js/store.js', 'js/app.js', 'css/style.css', 'index.html', 'seidiye.html']) {
     assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(path.join(__dirname, '..', file))), read(file), `${file} valid UTF-8`);

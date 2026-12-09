@@ -968,7 +968,7 @@ test('storefront cards show clean titles without unit lines and only current and
 test('bottom navigation uses equal spacing and matching icon rows to align all labels', () => {
   const css = read('css/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = selector => {
-    const block = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(match => match[1].trim() === selector);
+    const block = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(match => match[1].trim().replace(/\s+/g, ' ') === selector);
     assert.ok(block, selector);
     return block[2];
   };
@@ -976,13 +976,12 @@ test('bottom navigation uses equal spacing and matching icon rows to align all l
   assert.match(rule('.store-bottom-nav-container'), /display:\s*flex\s*;/);
   assert.match(rule('html[dir="ltr"] .store-bottom-nav-container'), /flex-direction:\s*row-reverse\s*;/);
   const item = rule('.bottom-nav-item');
-  for (const declaration of [/justify-content:\s*flex-end\s*;/, /flex:\s*1 1 0\s*;/, /min-width:\s*0\s*;/, /max-width:\s*150px\s*;/, /padding:\s*0\.35rem 0\.5rem 0\.25rem\s*;/]) assert.match(item, declaration);
+  for (const declaration of [/justify-content:\s*center\s*;/, /flex:\s*1 1 0\s*;/, /min-width:\s*0\s*;/, /max-width:\s*150px\s*;/, /padding:\s*0\.35rem 0\.5rem 0\.25rem\s*;/]) assert.match(item, declaration);
   assert.match(rule('.bottom-nav-cart'), /margin-top:\s*0\s*;/);
-  for (const selector of ['.bottom-nav-icon-wrap', '.bottom-nav-cart-badge-wrap']) assert.match(rule(selector), /height:\s*32px\s*;/);
-  const cartRow = rule('.bottom-nav-cart-badge-wrap');
-  for (const declaration of [/display:\s*flex\s*;/, /align-items:\s*flex-end\s*;/, /justify-content:\s*center\s*;/, /overflow:\s*visible\s*;/]) assert.match(cartRow, declaration);
+  const iconRow = rule('.bottom-nav-icon-wrap, .bottom-nav-cart-badge-wrap');
+  for (const declaration of [/width:\s*32px\s*;/, /height:\s*32px\s*;/, /display:\s*flex\s*;/, /align-items:\s*center\s*;/, /justify-content:\s*center\s*;/]) assert.match(iconRow, declaration);
   const circle = rule('.bottom-nav-cart-circle');
-  for (const declaration of [/width:\s*48px\s*;/, /height:\s*48px\s*;/, /flex-shrink:\s*0\s*;/]) assert.match(circle, declaration);
+  for (const declaration of [/width:\s*32px\s*;/, /height:\s*32px\s*;/, /flex-shrink:\s*0\s*;/, /border:\s*none\s*;/]) assert.match(circle, declaration);
   assert.match(rule('.bottom-nav-text'), /line-height:\s*1\.3\s*;/);
   for (const selector of ['.bottom-nav-text', '.bottom-nav-cart .bottom-nav-text']) assert.match(rule(selector), /margin-top:\s*4px\s*;/);
 });
@@ -1000,6 +999,6 @@ test('product photo surfaces stay pure white in light and dark themes with inher
   }
   assert.match(css, /\.product-unit-line\s*\{[^}]*min-height:\s*1\.15rem/);
   assert.match(css, /\.product-discount-pill\s*\{[^}]*direction:\s*ltr;[^}]*unicode-bidi:\s*isolate;/);
-  assert.match(read('index.html'), /css\/style\.css\?v=20261206_v3/);
+  assert.match(read('index.html'), /css\/style\.css\?v=20261209_v1/);
   assert.match(read('AGENTS.md'), /بارلىق مەھسۇلات سۈرەتلىرىنىڭ تەگلىكى بىردەك ساپ ئاق \(`#FFFFFF`\) بولىدۇ\./);
 });

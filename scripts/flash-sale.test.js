@@ -185,7 +185,7 @@ test('Meta Pixel cart and quick view values use the selected currency, with conv
 test('storefront and admin load current shared CSS and JavaScript versions', () => {
   for (const file of ['index.html', 'seidiye.html']) {
     const html = read(file);
-    assert.equal(html.match(/css\/style\.css\?v=([^"']+)/)[1], '20261206_v3');
+    assert.equal(html.match(/css\/style\.css\?v=([^"']+)/)[1], '20261209_v1');
     assert.equal(html.match(/js\/store\.js\?v=([^"']+)/)[1], '20261206_v5');
   }
   assert.ok(read('index.html').includes('js/app.js?v=20261206_v8'));

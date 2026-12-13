@@ -5,6 +5,83 @@
 // ھەم ئۇيغۇرچە ھەم تۈركچە ئەھۋالدا، تاۋارنىڭ سۈزۈك سۈرىتى چوقۇم ئۇچۇر بىلەن
 // بىرگە (Media + Caption) ھالىتىدە گۇرۇپپىغا بىۋاستە يەتكۈزۈلىدۇ.
 
+function fitWhatsAppCaption(text, maxLen = 1000) {
+  const normalized = String(text || '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/\r\n?/g, '\n')
+    .split('\n').map(line => line.replace(/[^\S\n]+/g, ' ').trim())
+    .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (normalized.length <= maxLen) return normalized;
+
+  // Keep URLs atomic and slice by code point so emoji remain intact.
+  const take = (value, limit, keepUrls = true) => {
+    let end = 0;
+    for (const token of value.match(keepUrls ? /https?:\/\/\S+|[^]/giu : /[^]/gu) || []) {
+      if (end + token.length > limit) break;
+      end += token.length;
+    }
+    return value.slice(0, end).trimEnd();
+  };
+  const findTargetUrlLine = arr => {
+    const target = arr.findLastIndex(line => /https?:\/\/(?:www\.)?teklimakan\.com(?=$|[/?#:])\S*/gi.test(line));
+    return target >= 0 ? target : arr.findLastIndex(line => /https?:\/\/\S+/i.test(line));
+  };
+  const lines = normalized.split('\n');
+  const urlLine = findTargetUrlLine(lines);
+  if (urlLine >= 0) {
+    const urlOffset = lines[urlLine].search(/https?:\/\//i);
+    if (urlOffset > 0) {
+      lines.splice(urlLine, 1, lines[urlLine].slice(0, urlOffset).trimEnd(), lines[urlLine].slice(urlOffset));
+    }
+  }
+  let footerStart = findTargetUrlLine(lines);
+  if (urlLine >= 0) {
+    // Include labels preceding the URL in its trailing paragraph.
+    while (footerStart > 3 && lines[footerStart - 1] !== '' &&
+      lines.slice(footerStart - 1).join('\n').length < maxLen / 2) footerStart--;
+  }
+  const footer = footerStart >= 0 ? lines.slice(footerStart).join('\n').trim() : '';
+  const content = footerStart >= 0 ? lines.slice(0, footerStart) : lines;
+  let header = content.slice(0, 3).join('\n').trimEnd();
+  let body = content.slice(3).join('\n').trim();
+  const suffix = footer ? `\n\n${footer}` : '';
+  const marker = '...';
+  const appendMarker = (prefix, budget) => {
+    if (/https?:\/\/\S+$/i.test(prefix)) {
+      prefix = take(prefix, budget - 1);
+      if (/https?:\/\/\S+$/i.test(prefix)) return `${prefix}\n${marker}`;
+    }
+    return `${prefix}${marker}`;
+  };
+  if (header.length + suffix.length + marker.length + 1 > maxLen) {
+    body = content.slice(1).join('\n').trim();
+    header = content[0] || '';
+  }
+  const budget = maxLen - suffix.length - marker.length;
+  if (budget < 0) {
+    // Reserve the last product URL before fitting the header and oversized trailing text.
+    const urlMatch = [...normalized.matchAll(/https?:\/\/(?:www\.)?teklimakan\.com(?=$|[/?#:])\S*/gi)].at(-1)
+      || [...normalized.matchAll(/https?:\/\/\S+/gi)].at(-1);
+    const url = urlMatch[0];
+    if (url.length > maxLen) {
+      const cleanContent = normalized.replace(/https?:\/\/\S+/gi, m => m.length > maxLen ? '' : m).trim();
+      return take(cleanContent, maxLen, true) || 'https://teklimakan.com/';
+    }
+    const reserved = `\n\n${url}`;
+    const headerBudget = maxLen - reserved.length - marker.length;
+    if (headerBudget < 0) return url;
+    header = take(content.slice(0, 3).join('\n').trimEnd(), headerBudget);
+    const caption = `${appendMarker(header, headerBudget)}${reserved}`;
+    const tailBudget = maxLen - caption.length - 1;
+    const tail = tailBudget > 0
+      ? take(normalized.slice(urlMatch.index + url.length).trim(), tailBudget)
+      : '';
+    return `${caption}${tail ? `\n${tail}` : ''}`;
+  }
+  header = take(header, budget);
+  const remaining = budget - header.length - 1;
+  const middle = remaining > 0 ? take(body, remaining) : '';
+  return `${appendMarker(`${header}${middle ? `\n${middle}` : ''}`, budget)}${suffix}`;
+}
+
 module.exports = async function handler(req, res) {
   // CORS تەڭشىكى
   res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -85,7 +162,7 @@ module.exports = async function handler(req, res) {
               chatId: formattedChatId,
               urlFile: imageUrl,
               fileName: 'product.jpg',
-              caption: text
+              caption: fitWhatsAppCaption(text, 1000)
             })
           });
           const fileData = await fileResp.json().catch(() => ({}));
@@ -156,7 +233,7 @@ module.exports = async function handler(req, res) {
             token,
             to: formattedChatId,
             image: imageUrl,
-            caption: text
+            caption: fitWhatsAppCaption(text, 1000)
           });
           const imgResp = await fetch(ultraImgUrl, {
             method: 'POST',

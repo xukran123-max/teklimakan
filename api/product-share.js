@@ -11,6 +11,16 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function truncateDescription(text, maxLen) {
+  const value = String(text).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  let end = 0;
+  for (const ch of value) {
+    if (end + ch.length > maxLen) break;
+    end += ch.length;
+  }
+  return value.slice(0, end);
+}
+
 function transliterateToSlug(text) {
   if (!text) return '';
   const map = {
@@ -164,7 +174,7 @@ module.exports = async function handler(req, res) {
       const fullPriceStr = priceStr ? ` (${priceStr}${unitStr})` : '';
 
       title = `${name}${fullPriceStr} — تەكلىماكان سودا تورى`;
-      desc = pDesc ? pDesc.slice(0, 250) : `تەكلىماكان تور سۇپىسىدا ${name} مەھسۇلاتى سېتىلماقتا. باھاسى: ${priceStr}.`;
+      desc = pDesc ? truncateDescription(pDesc, 250) : `تەكلىماكان تور سۇپىسىدا ${name} مەھسۇلاتى سېتىلماقتا. باھاسى: ${priceStr}.`;
 
       // 🖼️ Format direct image URL without any redirects
       const rawImg = product.image ? String(product.image).trim() : '';
@@ -207,7 +217,7 @@ module.exports = async function handler(req, res) {
             "price": String(product.price || 0),
             "priceValidUntil": "2027-12-31",
             "itemCondition": "https://schema.org/NewCondition",
-            "availability": "https://schema.org/InStock",
+            "availability": product.stock !== undefined && product.stock !== null && Number(product.stock) <= 0 ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
             "seller": {
               "@type": "Organization",
               "name": "تەكلىماكان سودا تورى"
@@ -221,7 +231,7 @@ module.exports = async function handler(req, res) {
             "worstRating": "1"
           }
         };
-        productJsonLd = `\n  <!-- 🔍 Google Rich Snippets: Product, Price & Rating -->\n  <script type="application/ld+json">\n  ${JSON.stringify(schemaObj, null, 2)}\n  </script>`;
+        productJsonLd = `\n  <!-- 🔍 Google Rich Snippets: Product, Price & Rating -->\n  <script type="application/ld+json">\n  ${JSON.stringify(schemaObj, null, 2).replace(/</g, '\\u003c')}\n  </script>`;
       } catch (e) {}
     }
 
@@ -236,6 +246,7 @@ module.exports = async function handler(req, res) {
 <html lang="${lang}" dir="rtl">
 <head>
   <meta charset="UTF-8">
+  <meta name="robots" content="index, follow">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${safeTitle}</title>
 

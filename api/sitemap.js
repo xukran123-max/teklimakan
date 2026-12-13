@@ -30,9 +30,27 @@ function transliterateToSlug(text) {
     .replace(/^-+|-+$/g, '');
 }
 
+function escapeXml(str) {
+  return String(str ?? '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'
+  })[ch]);
+}
+
+function resolvePublicImageUrl(prod) {
+  if (!prod || !prod.image) return '';
+  const img = String(prod.image).trim();
+  if (!img) return '';
+  const safeId = String(prod.id).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  if (img.startsWith('data:image/png')) return `https://teklimakan.com/product-preview/${encodeURIComponent(safeId)}.png`;
+  if (img.startsWith('data:image/')) return `https://teklimakan.com/product-preview/${encodeURIComponent(safeId)}.jpg`;
+  if (/^https?:\/\//i.test(img)) return img;
+  if (img.startsWith('//')) return `https:${img}`;
+  return `https://teklimakan.com/${img.replace(/^\/+/, '')}`;
+}
+
 function fetchProductsFromSupabase() {
   return new Promise((resolve) => {
-    const url = `${SUPABASE_URL}/rest/v1/products?select=id,name,category,created_at&limit=1000`;
+    const url = `${SUPABASE_URL}/rest/v1/products?select=id,name,category,image,created_at,stock&limit=1000`;
     const options = {
       headers: {
         'apikey': SUPABASE_ANON_KEY,
@@ -72,7 +90,7 @@ module.exports = async (req, res) => {
     ];
 
     let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
-    xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
+    xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n`;
 
     // باش بەت (Homepage)
     xml += `  <url>\n`;
@@ -85,7 +103,7 @@ module.exports = async (req, res) => {
     // سەھىپىلەر
     for (const cat of categories) {
       xml += `  <url>\n`;
-      xml += `    <loc>https://teklimakan.com/?category=${encodeURIComponent(cat)}</loc>\n`;
+      xml += `    <loc>${escapeXml(`https://teklimakan.com/?category=${encodeURIComponent(cat)}`)}</loc>\n`;
       xml += `    <lastmod>${today}</lastmod>\n`;
       xml += `    <changefreq>weekly</changefreq>\n`;
       xml += `    <priority>0.8</priority>\n`;
@@ -101,7 +119,14 @@ module.exports = async (req, res) => {
       const lastmod = p.created_at ? p.created_at.split('T')[0] : today;
 
       xml += `  <url>\n`;
-      xml += `    <loc>${productUrl}</loc>\n`;
+      xml += `    <loc>${escapeXml(productUrl)}</loc>\n`;
+      const imgUrl = resolvePublicImageUrl(p);
+      if (imgUrl) {
+        xml += `    <image:image>\n`;
+        xml += `      <image:loc>${escapeXml(imgUrl)}</image:loc>\n`;
+        xml += `      <image:title>${escapeXml(p.name)}</image:title>\n`;
+        xml += `    </image:image>\n`;
+      }
       xml += `    <lastmod>${lastmod}</lastmod>\n`;
       xml += `    <changefreq>weekly</changefreq>\n`;
       xml += `    <priority>0.7</priority>\n`;

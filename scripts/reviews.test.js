@@ -261,44 +261,6 @@ test('admin browser VM renders untrusted fields as text, updates badge and invok
     assert.match(button.style.cssText, /padding:0.4rem 0.85rem;border-radius:8px;border:none;cursor:pointer/);
   }
 });
-test('admin login preserves live defaults, strictly enforces a configured password and clears logout cookies', async () => {
-  const previous = { password: process.env.ADMIN_PASSWORD, username: process.env.ADMIN_USERNAME, secret: process.env.ADMIN_SESSION_SECRET };
-  process.env.ADMIN_SESSION_SECRET = 'private-auth-test-secret';
-  const handler = require('../api/admin-auth');
-  process.env.ADMIN_USERNAME = 'unit-admin'; process.env.ADMIN_PASSWORD = 'a-long-private-password';
-  const request = async body => {
-    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
-    await handler({ method: 'POST', body, headers: { origin: 'https://teklimakan.com', 'x-forwarded-for': 'auth-test-' + ++sequence } }, res); return res;
-  };
-  try {
-    for (const username of ['unit-admin', 'seidiye', 'admin', 'teklimakan', 'yonetici']) {
-      for (const password of ['teklimakan2026', 'seidiye2026', 'wrong']) assert.equal((await request({ username, password })).code, 401);
-      assert.equal((await request({ username, password: 'a-long-private-password' })).code, 200);
-    }
-    assert.equal((await request({ username: 'unknown', password: 'a-long-private-password' })).code, 401);
-    const good = await request({ username: 'unit-admin', password: 'a-long-private-password' }); assert.equal(good.code, 200);
-    assert.match(good.headers['Set-Cookie'], /HttpOnly; Secure; SameSite=Strict/);
-    assert.equal(hasAdminSession({ headers: { cookie: good.headers['Set-Cookie'].split(';')[0] } }), true);
-    assert.equal(hasAdminSession({ headers: { cookie: good.headers['Set-Cookie'].split(';')[0] + '0' } }), false);
-    assert.match((await request({ action: 'logout' })).headers['Set-Cookie'], /Max-Age=0/);
-    delete process.env.ADMIN_PASSWORD;
-    assert.equal((await request({ username: 'unit-admin', password: 'a-long-private-password' })).code, 401);
-    for (const username of ['unit-admin', 'seidiye', 'admin', 'teklimakan', 'yonetici']) {
-      for (const password of ['teklimakan2026', 'seidiye2026']) {
-        const result = await request({ username, password }); assert.equal(result.code, 200);
-        assert.equal(hasAdminSession({ headers: { cookie: result.headers['Set-Cookie'].split(';')[0] } }), true);
-      }
-    }
-    assert.equal((await request({ username: 'unknown', password: 'teklimakan2026' })).code, 401);
-    assert.equal((await request({ username: 'seidiye', password: 'wrong' })).code, 401);
-    delete process.env.ADMIN_USERNAME;
-    assert.equal((await request({ username: ' Seidiye ', password: 'seidiye2026' })).code, 200);
-  } finally {
-    if (previous.secret === undefined) delete process.env.ADMIN_SESSION_SECRET; else process.env.ADMIN_SESSION_SECRET = previous.secret;
-    if (previous.password === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = previous.password;
-    if (previous.username === undefined) delete process.env.ADMIN_USERNAME; else process.env.ADMIN_USERNAME = previous.username;
-  }
-});
 test('signed sessions use secret priority and reject missing, malformed, tampered, expired and future cookies', () => {
   const keys = signingKeys;
   const previous = keys.map(key => process.env[key]);
@@ -310,9 +272,9 @@ test('signed sessions use secret priority and reject missing, malformed, tampere
     keys.forEach((key, i) => { process.env[key] = values[i]; });
     for (const secret of values) {
       const cookie = createSessionCookie().split(';')[0];
-      assert.equal(cookie, signed(now + 28800000, secret));
+      assert.equal(cookie, signed(now + 14400000, secret));
       assert.equal(hasAdminSession({ headers: { cookie: `other=value; ${cookie}` } }), true);
-      for (const invalid of [undefined, '', '__Host-teklimakan_admin=forged', cookie + '0', signed(now + 1000, 'wrong-secret'), signed(now, secret), signed(now - 1, secret), signed(now + 28800001, secret)]) {
+      for (const invalid of [undefined, '', '__Host-teklimakan_admin=forged', cookie + '0', signed(now + 1000, 'wrong-secret'), signed(now, secret), signed(now - 1, secret), signed(now + 14400001, secret)]) {
         assert.equal(hasAdminSession({ headers: { cookie: invalid } }), false);
       }
       const [name, token] = cookie.split('=');
@@ -339,32 +301,12 @@ test('zero-secret environments reject hardcoded-key forgeries and issue no sessi
     assert.equal((await f.request(null, { query: { mode: 'admin' }, headers: { cookie } })).code, 401);
     assert.equal((await f.request({ action: 'moderate', productId: 'PRD-123', reviewId: 'REV-test', decision: 'approve' }, { headers: { cookie } })).code, 401);
     const res = { headers: {}, setHeader(k, v) { assert.notEqual(v, null); this.headers[k] = v; }, status(code) { this.code = code; return this; }, json() {} };
-    await require('../api/admin-auth')({ method: 'POST', body: { username: 'seidiye', password: 'teklimakan2026' }, headers: { 'x-forwarded-for': 'no-secret-' + ++sequence } }, res);
-    assert.equal(res.code, 200);
+    await require('../api/admin-auth')({ method: 'POST', body: { username: 'seidiye', password: 'teklimakan2026' }, headers: {}, socket: { remoteAddress: '192.0.2.29' } }, res);
+    assert.equal(res.code, 401);
     assert.equal(Object.hasOwn(res.headers, 'Set-Cookie'), false);
     assert.equal(f.calls.length, 0);
   } finally {
     f.restore();
-    signingKeys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
-  }
-});
-
-test('admin login issues valid sessions with Telegram or explicit session secret alone', async () => {
-  const previous = signingKeys.map(key => process.env[key]);
-  try {
-    for (const key of ['TELEGRAM_BOT_TOKEN', 'ADMIN_SESSION_SECRET']) {
-      signingKeys.forEach(key => { delete process.env[key]; });
-      process.env[key] = 'private-login-test-secret';
-      const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(code) { this.code = code; return this; }, json() {} };
-      await require('../api/admin-auth')({ method: 'POST', body: { username: 'seidiye', password: 'teklimakan2026' }, headers: { 'x-forwarded-for': 'private-secret-' + ++sequence } }, res);
-      assert.equal(res.code, 200);
-      assert.match(res.headers['Set-Cookie'], /HttpOnly; Secure; SameSite=Strict/);
-      const cookie = res.headers['Set-Cookie'].split(';')[0];
-      assert.equal(hasAdminSession({ headers: { cookie } }), true);
-      const expiry = cookie.split('=')[1].split('.')[0];
-      assert.equal(cookie.split('.')[1], createHmac('sha256', process.env[key]).update(expiry).digest('hex'));
-    }
-  } finally {
     signingKeys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
   }
 });

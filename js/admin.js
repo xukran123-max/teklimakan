@@ -282,171 +282,307 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  const localAdmin = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
+  const idleMs = 30 * 60 * 1000;
+  const idleKey = 'teklimakan_admin_last_activity';
+  const logoutKey = 'teklimakan_admin_logout_pending';
+  const localAuthKey = 'teklimakan_admin_auth';
+  let adminActive = false;
+  let authPending = false;
+  let lastActivity = 0;
+  let idleTimer;
+  let logoutRequest;
+
   setupAuthEvents();
   setupEventListeners();
-  if (checkAdminAuth()) {
-    try {
-      initAdmin();
-    } catch (err) {
-      console.error('Error initializing admin dashboard:', err);
+  authPending = true;
+  void openAdmin().finally(() => { authPending = false; });
+
+  async function adminAuthRequest(action, data = {}) {
+    const response = await fetch('/api/admin-auth', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...data })
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      const error = new Error('ADMIN_AUTH');
+      error.status = response.status;
+      throw error;
     }
+    return result;
   }
 
-  // ==================== باشقۇرغۇچى بىخەتەرلىك تەكشۈرۈشى (Admin Auth Gate) ====================
-  function checkAdminAuth() {
-    const isAuth = sessionStorage.getItem('teklimakan_admin_auth') === 'true';
-    const overlay = document.getElementById('adminLoginOverlay');
-    const app = document.querySelector('.admin-app');
+  function setAdminVisible(authenticated) {
+    adminActive = authenticated;
+    document.getElementById('adminLoginOverlay').classList.toggle('is-hidden', authenticated);
+    document.querySelector('.admin-app').style.display = authenticated ? 'flex' : 'none';
+  }
 
-    if (isAuth) {
-      sessionStorage.setItem('teklimakan_admin_auth', 'true');
-      if (overlay) {
-        overlay.classList.add('is-hidden');
-        overlay.style.setProperty('display', 'none', 'important');
-        overlay.style.setProperty('visibility', 'hidden', 'important');
-        overlay.style.setProperty('opacity', '0', 'important');
-        overlay.style.setProperty('pointer-events', 'none', 'important');
-      }
-      if (app) {
-        app.style.setProperty('display', 'flex', 'important');
-        app.style.setProperty('visibility', 'visible', 'important');
-        app.style.setProperty('opacity', '1', 'important');
-      }
-      return true;
-    } else {
-      if (overlay) {
-        overlay.classList.remove('is-hidden');
-        overlay.style.setProperty('display', 'flex', 'important');
-        overlay.style.setProperty('visibility', 'visible', 'important');
-        overlay.style.setProperty('opacity', '1', 'important');
-        overlay.style.setProperty('pointer-events', 'auto', 'important');
-      }
-      if (app) {
-        app.style.setProperty('display', 'none', 'important');
-      }
-      const userInput = document.getElementById('adminUsernameInput');
-      const pwInput = document.getElementById('adminPasswordInput');
-      if (userInput) {
-        setTimeout(() => userInput.focus(), 150);
-      } else if (pwInput) {
-        setTimeout(() => pwInput.focus(), 150);
-      }
+  async function checkAdminAuth() {
+    if (localAdmin) return sessionStorage.getItem(localAuthKey) === 'true';
+    if (localStorage.getItem(logoutKey)) {
+      await finishAdminLogout();
+      return false;
+    }
+    try {
+      return (await adminAuthRequest('verify')).authenticated === true;
+    } catch {
       return false;
     }
   }
 
-  async function doAdminLoginAction() {
-    const userInput = document.getElementById('adminUsernameInput');
-    const pwInput = document.getElementById('adminPasswordInput');
-    const errorMsg = document.getElementById('adminLoginErrorMsg');
-
-    const userVal = userInput ? userInput.value.trim().toLowerCase() : '';
-    const pwVal = pwInput ? pwInput.value.trim() : '';
-
-    let authenticated = false;
-    let setupCreated = false;
-    const isLocal = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
-
+  async function openAdmin() {
+    if (!await checkAdminAuth()) return false;
+    const previous = Number(localStorage.getItem(idleKey));
+    if (previous && Date.now() - previous >= idleMs) {
+      await logoutAdmin();
+      return false;
+    }
+    lastActivity = previous || Date.now();
+    localStorage.setItem(idleKey, String(lastActivity));
+    setAdminVisible(true);
+    checkAdminIdle();
     try {
-      if (isLocal) {
-        const savedUser = (localStorage.getItem('teklimakan_admin_username') || '').toLowerCase().trim();
-        const savedPw = (localStorage.getItem('teklimakan_admin_password') || '').trim();
-        if (!savedUser || !savedPw) {
-          if (userVal.length < 3 || pwVal.length < 12) throw new Error('LOCAL_SETUP_REQUIRED');
-          localStorage.setItem('teklimakan_admin_username', userVal);
-          localStorage.setItem('teklimakan_admin_password', pwVal);
-          setupCreated = true;
-          authenticated = true;
-        } else {
-          authenticated = userVal === savedUser && pwVal === savedPw;
-        }
-      } else {
-        const response = await fetch('/api/admin-auth', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: userVal, password: pwVal })
-        });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'AUTH_FAILED');
-        authenticated = result.authenticated === true;
-      }
-    } catch (authError) {
-      if (errorMsg) {
-        errorMsg.textContent = authError.message === 'LOCAL_SETUP_REQUIRED'
-          ? '❌ يەرلىك تۇنجى تەڭشەش ئۈچۈن كەم دېگەندە 3 خانىلىق نام ۋە 12 خانىلىق كۈچلۈك پارول كىرگۈزۈڭ.'
-          : '❌ كىرىش مەغلۇپ بولدى. مۇلازىمېتىر بىخەتەرلىك تەڭشىكىنى تەكشۈرۈڭ.';
-        errorMsg.style.display = 'block';
-      }
-      if (pwInput) pwInput.value = '';
+      initAdmin();
+    } catch (error) {
+      console.error('Error initializing admin dashboard:', error);
+    }
+    return true;
+  }
+
+  function checkAdminIdle(event) {
+    if (!adminActive) return;
+    lastActivity = Math.max(lastActivity, Number(localStorage.getItem(idleKey)));
+    const elapsed = Date.now() - lastActivity;
+    if (elapsed >= idleMs) {
+      void logoutAdmin();
       return;
     }
+    if (event?.isTrusted && ['pointerdown', 'keydown', 'wheel', 'touchstart'].includes(event.type)) {
+      if (elapsed < 1000) return;
+      lastActivity = Date.now();
+      localStorage.setItem(idleKey, String(lastActivity));
+    }
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(checkAdminIdle, idleMs - (Date.now() - lastActivity));
+  }
 
-    if (authenticated) {
-      localStorage.removeItem('teklimakan_admin_auth');
-      sessionStorage.setItem('teklimakan_admin_auth', 'true');
-      localStorage.removeItem('teklimakan_admin_device');
-      if (errorMsg) errorMsg.style.display = 'none';
-      checkAdminAuth();
-      try {
-        initAdmin();
-      } catch (err) {
-        console.error('Error during initAdmin:', err);
-      }
-      showAdminToast(setupCreated ? 'يەرلىك باشقۇرغۇچى ھېسابى بىخەتەر قۇرۇلدى!' : 'باشقۇرۇش سىستېمىسىغا مۇۋەپپەقىيەتلىك كىردىڭىز!', 'success');
-    } else {
-      if (errorMsg) {
-        errorMsg.textContent = '❌ باشقۇرغۇچى نامى ياكى پارول خاتا!';
-        errorMsg.style.display = 'block';
-      }
-      if (pwInput) {
-        pwInput.value = '';
-        pwInput.focus();
-      }
+  function finishAdminLogout() {
+    if (!logoutRequest) {
+      logoutRequest = adminAuthRequest('logout').then(() => {
+        localStorage.removeItem(logoutKey);
+        return true;
+      }).catch(() => false).finally(() => { logoutRequest = null; });
+    }
+    return logoutRequest;
+  }
+
+  async function logoutAdmin() {
+    clearTimeout(idleTimer);
+    sessionStorage.removeItem(localAuthKey);
+    localStorage.removeItem(idleKey);
+    localStorage.removeItem(localAuthKey);
+    setAdminVisible(false);
+    document.getElementById('adminUsernameInput').focus();
+    if (!localAdmin) {
+      localStorage.setItem(logoutKey, 'true');
+      await finishAdminLogout();
     }
   }
-  window.doAdminLoginAction = doAdminLoginAction;
+
+  function setAuthError(message = '') {
+    const error = document.getElementById('adminLoginErrorMsg');
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  async function runAuthOperation(operation, fallback) {
+    if (authPending || adminActive) return;
+    authPending = true;
+    setAuthError();
+    try {
+      if (localStorage.getItem(logoutKey) && !await finishAdminLogout()) throw new Error('LOGOUT_PENDING');
+      await operation();
+    } catch (error) {
+      let message = fallback;
+      if (error.status === 429 || error.status === 403) message = 'بۇ تەلەپنى ھازىر ئورۇندىغىلى بولمايدۇ.';
+      if (error.status === 503) message = 'مۇلازىمەت ھازىرچە ئىشلىمەيدۇ. كېيىن قايتا سىناڭ.';
+      if (error.message === 'LOCAL_SETUP_REQUIRED') {
+        message = 'يەرلىك تۇنجى تەڭشەش ئۈچۈن كەم دېگەندە 3 خانىلىق نام ۋە 12 خانىلىق كۈچلۈك پارول كىرگۈزۈڭ.';
+      }
+      setAuthError(message);
+    } finally {
+      authPending = false;
+    }
+  }
+
+  async function completeAdminLogin() {
+    localStorage.removeItem(idleKey);
+    localStorage.removeItem(localAuthKey);
+    localStorage.removeItem('teklimakan_admin_device');
+    if (!await openAdmin()) throw new Error('ADMIN_SESSION');
+  }
 
   function setupAuthEvents() {
-    const loginForm = document.getElementById('adminLoginForm');
-    const userInput = document.getElementById('adminUsernameInput');
-    const pwInput = document.getElementById('adminPasswordInput');
-    const toggleBtn = document.getElementById('btnToggleAdminPw');
-    const iconToggle = document.getElementById('iconToggleAdminPw');
-    const logoutBtn = document.getElementById('adminLogoutBtn');
+    const login = document.getElementById('adminLoginForm');
+    const user = document.getElementById('adminUsernameInput');
+    const password = document.getElementById('adminPasswordInput');
+    const toggle = document.getElementById('btnToggleAdminPw');
+    const toggleIcon = document.getElementById('iconToggleAdminPw');
+    const forgot = document.getElementById('btnAdminForgotPw');
+    const panel = document.getElementById('adminResetPanel');
+    const requestForm = document.getElementById('adminResetRequestForm');
+    const verifyForm = document.getElementById('adminResetVerifyForm');
+    const resetUser = document.getElementById('adminResetUsername');
+    const code = document.getElementById('adminResetCode');
+    const blacklistForm = document.getElementById('adminBlacklistForm');
+    let challengeToken = '';
+    let recoveryUsername = '';
 
-    if (toggleBtn && pwInput && iconToggle) {
-      toggleBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const isPw = pwInput.type === 'password';
-        pwInput.type = isPw ? 'text' : 'password';
-        iconToggle.className = isPw ? 'fas fa-eye-slash' : 'fas fa-eye';
-      });
-    }
+    toggle.addEventListener('click', () => {
+      const visible = password.type === 'password';
+      password.type = visible ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(visible));
+      toggleIcon.className = visible ? 'fas fa-eye-slash' : 'fas fa-eye';
+    });
 
-    if (loginForm) {
-      loginForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        doAdminLoginAction();
-      });
-    }
-
-    if (logoutBtn) {
-      logoutBtn.addEventListener('click', async () => {
-        if (confirm('سىستېمىدىن چىقىشنى جەزملەمسىز؟')) {
-          try {
-            const response = await fetch('/api/admin-auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) });
-            if (!response.ok) throw new Error('LOGOUT');
-          } catch {
-            showAdminToast('چېكىنىش مەغلۇپ بولدى، تورنى تەكشۈرۈپ قايتا سىناڭ.', 'error');
-            return;
+    login.addEventListener('submit', event => {
+      event.preventDefault();
+      void runAuthOperation(async () => {
+        const username = user.value.trim().toLowerCase();
+        const submitted = password.value;
+        password.value = '';
+        if (localAdmin) {
+          const savedUser = (localStorage.getItem('teklimakan_admin_username') || '').toLowerCase().trim();
+          const savedPassword = (localStorage.getItem('teklimakan_admin_password') || '').trim();
+          if (!savedUser || !savedPassword) {
+            if (username.length < 3 || submitted.trim().length < 12) throw new Error('LOCAL_SETUP_REQUIRED');
+            localStorage.setItem('teklimakan_admin_username', username);
+            localStorage.setItem('teklimakan_admin_password', submitted.trim());
+          } else if (username !== savedUser || submitted.trim() !== savedPassword) {
+            password.focus();
+            throw new Error('AUTH_FAILED');
           }
-          sessionStorage.removeItem('teklimakan_admin_auth');
-          localStorage.removeItem('teklimakan_admin_auth');
-          checkAdminAuth();
-          showAdminToast('سىستېمىدىن چېكىندىڭىز!', 'info');
+          sessionStorage.setItem(localAuthKey, 'true');
+        } else {
+          await adminAuthRequest('login', { username, password: submitted });
         }
-      });
+        await completeAdminLogin();
+      }, 'باشقۇرغۇچى نامى، ئېلخەت ياكى پارول خاتا، ياكى كىرىش مەغلۇپ بولدى.');
+    });
+
+    function showLoginForm() {
+      challengeToken = '';
+      recoveryUsername = '';
+      code.value = '';
+      requestForm.hidden = false;
+      verifyForm.hidden = true;
+      panel.hidden = true;
+      login.hidden = false;
+      setAuthError();
+    }
+
+    forgot.hidden = localAdmin;
+    forgot.addEventListener('click', () => {
+      if (authPending) return;
+      resetUser.value = user.value;
+      login.hidden = true;
+      panel.hidden = false;
+      password.value = '';
+      setAuthError();
+      resetUser.focus();
+    });
+    document.getElementById('btnAdminResetBack').addEventListener('click', () => {
+      if (authPending) return;
+      showLoginForm();
+      user.focus();
+    });
+    requestForm.addEventListener('submit', event => {
+      event.preventDefault();
+      void runAuthOperation(async () => {
+        recoveryUsername = resetUser.value.trim();
+        ({ challengeToken } = await adminAuthRequest('request_reset', { username: recoveryUsername }));
+        requestForm.hidden = true;
+        verifyForm.hidden = false;
+        code.focus();
+      }, 'دەلىللەش كودىنى ئەۋەتكىلى بولمىدى.');
+    });
+    verifyForm.addEventListener('submit', event => {
+      event.preventDefault();
+      void runAuthOperation(async () => {
+        const otp = code.value;
+        code.value = '';
+        await adminAuthRequest('verify_reset', { username: recoveryUsername, challengeToken, otp });
+        await completeAdminLogin();
+        showLoginForm();
+      }, 'دەلىللەش كودى خاتا ياكى ۋاقتى ئۆتۈپ كەتكەن.');
+    });
+
+    document.getElementById('adminLogoutBtn').addEventListener('click', () => {
+      if (confirm('سىستېمىدىن چىقىشنى جەزملەمسىز؟')) void logoutAdmin();
+    });
+    ['pointerdown', 'keydown', 'wheel', 'touchstart', 'visibilitychange'].forEach(event => {
+      document.addEventListener(event, checkAdminIdle, { passive: true });
+    });
+    window.addEventListener('pageshow', checkAdminIdle);
+    window.addEventListener('online', () => {
+      if (!localAdmin && localStorage.getItem(logoutKey)) void finishAdminLogout();
+    });
+    window.addEventListener('storage', event => {
+      if (event.key === logoutKey && event.newValue && adminActive) {
+        clearTimeout(idleTimer);
+        setAdminVisible(false);
+      }
+      if (event.key === idleKey && event.newValue) checkAdminIdle();
+    });
+
+    document.getElementById('adminBlacklistCard').hidden = localAdmin;
+    blacklistForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const input = document.getElementById('adminBlacklistIp');
+      void updateAdminBlacklist('blacklist_add', input.value.trim(), input);
+    });
+  }
+
+  async function loadAdminBlacklist() {
+    if (localAdmin || !adminActive) return;
+    const list = document.getElementById('adminBlacklistList');
+    const status = document.getElementById('adminBlacklistStatus');
+    try {
+      const { blockedIps } = await adminAuthRequest('blacklist_list');
+      list.replaceChildren();
+      status.textContent = blockedIps.length ? '' : 'قارا تىزىملىك بوش.';
+      for (const ip of blockedIps) {
+        const row = document.createElement('li');
+        const address = document.createElement('bdi');
+        address.dir = 'ltr';
+        address.textContent = ip;
+        const unblock = document.createElement('button');
+        unblock.type = 'button';
+        unblock.className = 'btn-primary';
+        unblock.textContent = 'توسۇشنى بىكار قىلىش';
+        unblock.addEventListener('click', () => void updateAdminBlacklist('blacklist_remove', ip));
+        row.append(address, unblock);
+        list.append(row);
+      }
+    } catch (error) {
+      if (error.status === 401) void logoutAdmin();
+      status.textContent = 'قارا تىزىملىكنى يۈكلىگىلى بولمىدى.';
+    }
+  }
+
+  async function updateAdminBlacklist(action, ip, input) {
+    const status = document.getElementById('adminBlacklistStatus');
+    try {
+      await adminAuthRequest(action, { ip });
+      if (input && input.value.trim() === ip) input.value = '';
+      await loadAdminBlacklist();
+    } catch (error) {
+      if (error.status === 401) void logoutAdmin();
+      status.textContent = error.status === 400 ? 'IP ئادرېسى توغرا ئەمەس.' : 'قارا تىزىملىكنى يېڭىلىغىلى بولمىدى.';
     }
   }
 
@@ -1081,6 +1217,7 @@ document.addEventListener('DOMContentLoaded', () => {
       renderCharityAdmin();
     } else if (tabId === 'settings') {
       loadSettingsForm();
+      void loadAdminBlacklist();
     }
   }
   window.switchTab = switchTab;

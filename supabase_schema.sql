@@ -107,3 +107,17 @@ CREATE POLICY Public insert/update agents ON public.agents FOR ALL USING (true);
 
 CREATE POLICY Public read coupons ON public.coupons FOR SELECT USING (true);
 CREATE POLICY Public insert/update coupons ON public.coupons FOR ALL USING (true);
+-- Server-only state for admin login throttling, recovery and blacklist management.
+begin;
+create table if not exists public.admin_security_ips (
+  ip text primary key,
+  revision uuid not null,
+  state jsonb not null,
+  blocked boolean not null default false
+);
+create index if not exists admin_security_blocked_ips
+  on public.admin_security_ips (ip) where blocked;
+alter table public.admin_security_ips enable row level security;
+revoke all on public.admin_security_ips from public, anon, authenticated;
+grant select, insert, update on public.admin_security_ips to service_role;
+commit;

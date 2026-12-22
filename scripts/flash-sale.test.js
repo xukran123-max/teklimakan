@@ -189,7 +189,7 @@ test('storefront and admin load current shared CSS and JavaScript versions', () 
     assert.equal(html.match(/js\/store\.js\?v=([^"']+)/)[1], '20261206_v5');
   }
   assert.ok(read('index.html').includes('js/app.js?v=20261206_v8'));
-  assert.ok(read('seidiye.html').includes('js/admin.js?v=20261206_v3'));
+  assert.ok(read('seidiye.html').includes('js/admin.js?v=20261222_v1'));
 });
 
 test('admin note distinguishes active manual selection from empty or deleted selections', () => {
@@ -423,5 +423,5 @@ test('admin preview uses textContent for product names and formatted prices with
   assert.match(preview, /date\.dir = 'ltr'/);
   assert.match(preview, /formatPrice\(product\.originalPrice\)/);
   assert.match(preview, /formatPrice\(product\.price\)/);
-  assert.ok(read('seidiye.html').includes('js/admin.js?v=20261206_v3'));
+  assert.ok(read('seidiye.html').includes('js/admin.js?v=20261222_v1'));
 });

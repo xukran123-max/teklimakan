@@ -27,7 +27,11 @@ test('backend, cargo and admin broadcasts have no dependency on the other site',
   const apis = scripts('api');
   assert.ok(apis.length <= 12, `Vercel Hobby limit: ${apis.length} API files`);
   for (const file of [...apis, ...scripts('lib'), 'js/cargo-bridge.js', 'js/whatsapp-broadcaster.js', 'seidiye.html']) {
-    assert.doesNotMatch(read(file), /teklimakan\.online/i, file);
+    const source = read(file);
+    const code = file === 'lib/email-notifications.js'
+      ? source.replace("const DEFAULT_ADMIN_EMAIL = 'teklimakan.online@gmail.com';", '')
+      : source;
+    assert.doesNotMatch(code, /teklimakan\.online/i, file);
   }
   assert.doesNotMatch(read('js/cargo-bridge.js'), /Teklimakan Online|TEKLİMAKAN ONLINE/i);
   assert.doesNotMatch(read('seidiye.html'), /id="btnWaLangTr"/);

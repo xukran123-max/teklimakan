@@ -8217,97 +8217,46 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnTestEmail = document.getElementById('btnTestEmailNotify');
     if (btnTestEmail) {
       btnTestEmail.addEventListener('click', async () => {
+        const smtpPreset = document.getElementById('settingSmtpPreset')?.value || 'gmail';
         const smtpUser = (document.getElementById('settingSmtpUser')?.value || '').trim();
-        const smtpPass = (document.getElementById('settingSmtpPass')?.value || '').trim().replace(/\s+/g, '');
-        const smtpHost = (document.getElementById('settingSmtpHost')?.value || 'smtp.gmail.com').trim();
-        const smtpPort = parseInt(document.getElementById('settingSmtpPort')?.value || '587') || 587;
-        const preset = document.getElementById('settingSmtpPreset')?.value || 'gmail';
-        const notifEmail = (document.getElementById('settingNotificationEmail')?.value || '').trim() || smtpUser;
-
-        if (!smtpUser) {
-          showAdminToast('ئالدى بىلەن ئۆزىڭىزنىڭ ئېلخەت ئادرېسىنى (مەسىلەن: yourname@gmail.com) كىرگۈزۈڭ!', 'error');
-          document.getElementById('settingSmtpUser')?.focus();
-          return;
-        }
-        if (!smtpPass) {
-          showAdminToast('گۇگۇلنىڭ 16 خانىلىق مەخسۇس ئەپ پارولىنى كىرگۈزۈڭ! «بۇ پارولنى قانداق ئالىمەن؟» كۇنۇپكىسىنى بېسىپ كۆرۈڭ.', 'error');
-          const modal = document.getElementById('googleAppPassGuideModal');
-          if (modal) modal.classList.add('active');
-          return;
-        }
+        const notificationEmail = (document.getElementById('settingNotificationEmail')?.value || '').trim() || smtpUser;
+        const originalLabel = btnTestEmail.innerHTML;
 
         btnTestEmail.disabled = true;
         btnTestEmail.innerHTML = '<i class="fas fa-spinner fa-spin"></i> سېرۋېر ئارقىلىق ئەۋەتىلىۋاتىدۇ...';
 
         try {
-          const htmlContent = `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; direction: rtl; text-align: right;">
-              <div style="background: linear-gradient(135deg, #0f172a, #1e3a8a); color: #ffffff; padding: 1.5rem; text-align: center;">
-                <h2 style="margin: 0; font-size: 1.4rem;">🎉 تەكلىماكان تور سودا سۇپىسى</h2>
-                <p style="margin: 0.5rem 0 0; color: #f59e0b; font-size: 0.95rem;">ئېلخەت زاكاز سىستېمىسى سىنىقى مۇۋەپپەقىيەتلىك بولدى!</p>
-              </div>
-              <div style="padding: 1.5rem; background: #ffffff; line-height: 1.8; color: #1e293b;">
-                <p><b>ھۆرمەتلىك باشقۇرغۇچى:</b></p>
-                <p>تەبرىكلەيمىز! تور دۇكىنىڭىز رەسمىي <b>Google SMTP</b> دەرۋازىسى ئارقىلىق شەخسىي ئېلخىتىڭىزگە ئۇلاندى.</p>
-                <div style="background: #f8fafc; border-right: 4px solid #10b981; padding: 1rem; border-radius: 6px; margin: 1rem 0;">
-                  <div><b>✅ ئەۋەتكۈچى ھېسابات:</b> <span style="direction: ltr; display: inline-block;">${smtpUser}</span></div>
-                  <div><b>✅ نىشان قوبۇللىغۇچى:</b> <span style="direction: ltr; display: inline-block;">${notifEmail}</span></div>
-                  <div><b>✅ ۋاقتى:</b> ${new Date().toLocaleString()}</div>
-                  <div><b>✅ كاپالىتى:</b> 100% بىۋاسىتە ساندۇققا كىرىدۇ، Spam غا چۈشۈپ قالمايدۇ.</div>
-                </div>
-                <p style="color: #64748b; font-size: 0.9rem;">ئەمدى تور دۇكىنىڭىزدا خېرىدار زاكاز بەرگەن ھامان، زاكازنىڭ بارلىق تەپسىلاتى Telegram بىلەن بىر ۋاقىتتا مۇشۇ يەرگىمۇ دەرھال كېلىدۇ.</p>
-              </div>
-            </div>
-          `;
-
-          const res = await fetch('/api/send-email', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              smtpHost,
-              smtpPort,
-              smtpUser,
-              smtpPass,
-              fromEmail: smtpUser,
-              fromName: 'تەكلىماكان تور دۇكىنى',
-              toEmail: notifEmail,
-              subject: '🎉 [تەكلىماكان سۇپىسى] ئېلخەت زاكاز ئۇقتۇرۇش سىستېمىسى تەستىقلاندى!',
-              htmlBody: htmlContent
-            })
-          });
-
-          const data = await res.json();
-          if (data.success) {
-            // تەڭشەكلەرنى ئاپتوماتىك ساقلاش
-            try {
-              const curSettings = window.appStore.getSettings();
-              curSettings.smtpPreset = preset;
-              curSettings.smtpHost = smtpHost;
-              curSettings.smtpPort = smtpPort;
-              curSettings.smtpUser = smtpUser;
-              curSettings.smtpPass = smtpPass;
-              curSettings.notificationEmail = notifEmail;
-              curSettings.emailNotificationEnabled = true;
-              window.appStore.saveSettings(curSettings);
-
-              const noticeEl = document.getElementById('emailNotificationStatusNotice');
-              if (noticeEl) {
-                noticeEl.style.background = '#f0fdf4';
-                noticeEl.style.borderColor = '#bbf7d0';
-                noticeEl.style.color = '#166534';
-                noticeEl.innerHTML = `✅ <b>Google SMTP ئېلخەت ئۇلىنىشى پۈتتى:</b> <code class="number-latin" style="font-weight: 700; color: #15803d;">${smtpUser}</code> (ئاپتوماتىك ساقلاندى)<br><span style="font-size: 0.8rem; color: #4b5563;">خېرىدار زاكاز بەرگەندە، بارلىق تەپسىلاتلار «${notifEmail}» ساندۇقىغا بىر سېكۇنتتا يېتىپ بارىدۇ.</span>`;
-              }
-            } catch (e) {}
-
-            showAdminToast(`🎉 تەبرىكلەيمىز! سىناق ئېلخەت «${notifEmail}» غا 100% يەتكۈزۈلدى! ساندۇقىڭىزنى تەكشۈرۈڭ.`, 'success');
-          } else {
-            showAdminToast(`❌ ئېلخەت چاتاق كۆرۈلدى: ${data.message}`, 'error');
+          const res = await fetch('/api/email-notify', { method: 'POST' });
+          const data = await res.json().catch(() => null);
+          if (data?.configured === false) {
+            showAdminToast('سېرۋېردا ئېلخەت ئۇقتۇرۇشى تېخى تەڭشەلمىگەن.', 'error');
+            return;
           }
-        } catch (err) {
-          showAdminToast('❌ سېرۋېر بىلەن ئالاقىلىشىش خاتالىقى: ' + err.message, 'error');
+          if (!res.ok || data?.success !== true) {
+            showAdminToast('سىناق ئېلخەتنى ئەۋەتكىلى بولمىدى. سەل تۇرۇپ قايتا سىناڭ.', 'error');
+            return;
+          }
+
+          const successMessage = 'سىناق ئېلخەت مۇۋەپپەقىيەتلىك ئەۋەتىلدى. ئېلخەت ساندۇقىڭىزنى تەكشۈرۈڭ.';
+          const noticeEl = document.getElementById('emailNotificationStatusNotice');
+          if (noticeEl) {
+            noticeEl.style.background = '#f0fdf4';
+            noticeEl.style.borderColor = '#bbf7d0';
+            noticeEl.style.color = '#166534';
+            noticeEl.textContent = successMessage;
+          }
+
+          showAdminToast(successMessage, 'success');
+          try {
+            window.appStore.updateSettings({ smtpPreset, smtpUser, notificationEmail });
+          } catch {
+            showAdminToast('ئېلخەت تەڭشەكلىرىنى بۇ تور كۆرگۈچتە ساقلىغىلى بولمىدى.', 'error');
+          }
+        } catch {
+          showAdminToast('ئېلخەت سېرۋېرى بىلەن ئالاقىلىشالمىدى. سەل تۇرۇپ قايتا سىناڭ.', 'error');
         } finally {
           btnTestEmail.disabled = false;
-          btnTestEmail.innerHTML = '<i class="fas fa-paper-plane"></i> 🚀 سىناق ئېلخەت ئەۋەتىپ سىناش';
+          btnTestEmail.innerHTML = originalLabel;
         }
       });
     }

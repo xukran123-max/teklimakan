@@ -315,3 +315,66 @@ test('browser verifies the server session before revealing the dashboard and log
   assert.match(read('css/admin.css'), /\.admin-login-overlay\s*\{[^}]*#0b1329/);
   assert.match(read('css/admin.css'), /\.admin-login-card\s*\{[^}]*#1e293b/);
 });
+
+test('test-email button posts to the server and saves only display settings on success', async () => {
+  const script = readFileSync(join(__dirname, '..', 'js/admin.js'), 'utf8');
+  assert.ok(!script.includes('/api/send-email'));
+  const handler = script.slice(
+    script.indexOf("    const btnTestEmail ="),
+    script.indexOf("    const themeBtn =", script.indexOf("    const btnTestEmail ="))
+  );
+  const button = {
+    disabled: false,
+    innerHTML: 'Test email',
+    addEventListener(event, callback) {
+      assert.equal(event, 'click');
+      this.click = callback;
+    }
+  };
+  const fields = {
+    btnTestEmailNotify: button,
+    settingSmtpPreset: { value: 'outlook' },
+    settingSmtpUser: { value: ' sender@example.test ' },
+    settingNotificationEmail: { value: ' notify@example.test ' }
+  };
+  const toasts = [];
+  const saved = [];
+  let response;
+  runInNewContext(handler, {
+    document: { getElementById: id => fields[id] },
+    window: { appStore: { updateSettings: settings => saved.push({ ...settings }) } },
+    showAdminToast: (message, type) => toasts.push({ message, type }),
+    async fetch(url, options) {
+      assert.equal(button.disabled, true);
+      assert.equal(url, '/api/email-notify');
+      assert.deepEqual({ ...options }, { method: 'POST' });
+      return response;
+    }
+  });
+
+  for (const [failure, message] of [
+    [Response.json({ configured: false }, { status: 503 }), /تەڭشەلمىگەن/],
+    [Response.json({ success: false, configured: true }, { status: 502 }), /ئەۋەتكىلى بولمىدى/],
+    [new Response('<h1>Gateway error</h1>', { status: 502 }), /ئەۋەتكىلى بولمىدى/]
+  ]) {
+    response = failure;
+    await button.click();
+    assert.equal(toasts.at(-1).type, 'error');
+    assert.match(toasts.at(-1).message, message);
+    assert.equal(button.disabled, false);
+    assert.equal(button.innerHTML, 'Test email');
+  }
+  assert.deepEqual(saved, []);
+
+  response = Response.json({ success: true, configured: true });
+  await button.click();
+  assert.equal(toasts.at(-1).type, 'success');
+  assert.match(toasts.at(-1).message, /مۇۋەپپەقىيەتلىك ئەۋەتىلدى/);
+  assert.deepEqual(saved, [{
+    smtpPreset: 'outlook',
+    smtpUser: 'sender@example.test',
+    notificationEmail: 'notify@example.test'
+  }]);
+  assert.equal(button.disabled, false);
+  assert.equal(button.innerHTML, 'Test email');
+});

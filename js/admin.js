@@ -4899,6 +4899,12 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('formProductImage').value = product.image;
       document.getElementById('formProductBadge').value = product.badge || '';
       document.getElementById('formProductDescUg').value = product.description || '';
+      const variants = window.appStore.getProductVariants(product);
+      document.getElementById('formProductColors').value = variants.colors.join('، ');
+      document.getElementById('formProductSizes').value = variants.sizes.join('، ');
+      document.getElementById('formProductOptions').value = variants.options.map(option =>
+        [option.label, option.price, option.oldPrice].filter(value => value != null).join(':')
+      ).join('، ');
 
       const scope = product.languageScope || 'all';
       if (scopeSelect) {
@@ -7205,10 +7211,18 @@ document.addEventListener('DOMContentLoaded', () => {
           const translations = {
             ...existingProduct?.translations,
             ug: { name: nameUg, description: descUg, category: category, unit: unit, badge: badge },
-            tr: { name: nameTr, description: descTr, category: categoryTr, unit: unitTr, badge: badgeTr },
-            en: { name: nameEn, description: descEn, category: categoryEn, unit: unitEn, badge: badgeEn },
+            tr: existingProduct?.translations?.tr ?? { name: nameTr, description: descTr, category: categoryTr, unit: unitTr, badge: badgeTr },
+            en: existingProduct?.translations?.en ?? { name: nameEn, description: descEn, category: categoryEn, unit: unitEn, badge: badgeEn },
             slug: finalSlug
           };
+          const variants = window.appStore.parseProductVariants(existingProduct,
+            document.getElementById('formProductColors').value,
+            document.getElementById('formProductSizes').value,
+            document.getElementById('formProductOptions').value);
+          if (variants.colors.length || variants.sizes.length || variants.options.length ||
+              existingProduct?.translations?.ug_variants || existingProduct?.translations?.variants) {
+            translations.ug_variants = variants;
+          }
 
           if (!id || existingProduct?.image !== image) {
             // A failed replacement must not leave a stale card for the previous image.

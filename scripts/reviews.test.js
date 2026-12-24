@@ -383,6 +383,7 @@ function storefrontCards(product, products = [product]) {
       if (this.selectors.has(selector)) return this.selectors.get(selector);
       const matches = [...this.innerHTML.matchAll(/<\w+\b([^>]*)>/g)].filter(m => selector[0] === '.'
         ? (m[1].match(/class="([^"]*)"/)?.[1] || '').split(' ').includes(selector.slice(1))
+        : selector[0] === '[' ? new RegExp(`\\b${selector.slice(1, -1)}(?=[\\s=]|$)`).test(m[1])
         : m[1].includes(`id="${selector.slice(1)}"`));
       const result = matches.map(m => {
         const el = new Element(); el.innerHTML = this.innerHTML;
@@ -680,6 +681,35 @@ test('quick view bundles, reviews and similar quick-add render safely and stay s
   assert.equal(stopped, true); assert.deepEqual(b.added, [{ id: other.id, qty: 1 }]); assert.equal(b.cartUpdates, 1); assert.equal(b.toasts[0][1], 'success');
   similar.querySelectorAll('.qv-similar-card')[0].events.click(); assert.equal(b.roots.get('quickViewModal').dataset.productId, other.id); assert.equal(body.scrollTop, 0);
   assert.doesNotMatch(storefrontCards(cardProduct({ stock: 1 })).modal(), /qv-bundle-selector|quickViewSimilarSection/);
+});
+
+test('quick view shows RTL variant selection and sends the selected option at its current price', () => {
+  const product = cardProduct({ stock: 1 });
+  const b = storefrontCards(product);
+  const store = b.context.window.appStore;
+  const options = [{ label: '100 گرام', price: 120, oldPrice: 150 }, { label: '250 گرام', price: 240, oldPrice: null }];
+  store.getProductVariants = () => ({ colors: ['قىزىل', 'كۆك'], sizes: ['چوڭ'], options, hasVariants: true });
+  store.getVariantPricing = (_, selection) => options.find(option => option.label === selection.option);
+  let added;
+  store.addToCart = (id, quantity, selection) => {
+    added = { id, quantity, selection: { ...selection } };
+    return { success: false };
+  };
+  const html = b.modal();
+  assert.match(html, /<div class="form-group" dir="rtl">\s*<label for="qv-variant-color" class="form-label">رەڭ<\/label>/);
+  assert.match(html, /250 گرام · ₺240\.00/);
+  assert.match(html, /data-qv-price aria-live="polite">₺120\.00/);
+  const body = b.roots.get('quickViewModalBody');
+  const [color, , option] = body.querySelectorAll('[data-qv-variant]');
+  color.value = 'كۆك';
+  color.events.change();
+  option.value = '250 گرام';
+  option.events.change();
+  assert.equal(body.querySelector('[data-qv-price]').textContent, '₺240.00');
+  assert.equal(body.querySelector('[data-qv-unit]').textContent, '250 گرام');
+  assert.equal(body.querySelector('[data-qv-old-price]').hidden, true);
+  b.roots.get('modalAddToCartBtn').events.click();
+  assert.deepEqual(added, { id: product.id, quantity: 1, selection: { color: 'كۆك', size: 'چوڭ', option: '250 گرام' } });
 });
 
 test('card and detail text escape hostile product and merchant strings without executing markup', () => {

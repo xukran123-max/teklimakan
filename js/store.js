@@ -1977,7 +1977,8 @@ class StoreManager {
       }
       if (initMatch && initMatch.translations) {
         if (!p.translations || isCorrupted(p.translations?.ug?.name)) {
-          p.translations = JSON.parse(JSON.stringify(initMatch.translations));
+          const seed = JSON.parse(JSON.stringify(initMatch.translations));
+          p.translations = { ...seed, ...p.translations, ug: seed.ug };
           healed = true;
         }
       }
@@ -6938,24 +6939,11 @@ class StoreManager {
     };
 
     ['ug', 'tr', 'en'].forEach(lang => {
-      const incoming = product.translations?.[lang] || {};
-      const previous = previousProduct?.translations?.[lang] || {};
-      const localized = { ...previous, ...incoming };
-      ['name', 'description', 'category'].forEach(field => {
-        const sourceValue = product[field] || '';
-        const incomingValue = incoming[field] || '';
-        const previousValue = previous[field] || '';
-        const sourceChanged = !!previousProduct && sourceValue !== (previousProduct[field] || '');
-        const hasUyghurChar = /[\u0600-\u06FF]/.test(incomingValue || '');
-
-        if (lang === 'ug') {
-          localized[field] = sourceValue;
-        } else if (sourceChanged || !incomingValue || hasUyghurChar) {
-          localized[field] = translate(sourceValue, lang);
-        } else {
-          localized[field] = incomingValue || previousValue || translate(sourceValue, lang);
-        }
-      });
+      if (lang !== 'ug' && translations[lang] != null) return;
+      const localized = { ...previousProduct?.translations?.[lang], ...product.translations?.[lang] };
+      for (const field of ['name', 'description', 'category']) {
+        localized[field] = translate(product[field] || '', lang);
+      }
 
       // Unit ۋە Badge نى تىللار بويىچە ماسلاشتۇرۇش
       if (lang === 'ug') {
@@ -8094,42 +8082,103 @@ class StoreManager {
     }
   }
 
+  normalizeVariantLabel(value) {
+    return typeof value === 'string'
+      ? value.replace(/[<>,،:]/g, '').replace(/\s+/g, ' ').trim()
+      : '';
+  }
+
+  getProductVariants(product) {
+    const data = product?.translations?.ug_variants || product?.translations?.variants || {};
+    const names = values => [...new Set(values.map(value => this.normalizeVariantLabel(value)).filter(Boolean))];
+    const colors = names(Array.isArray(data.colors) ? data.colors.map(color => color?.name ?? color) : []);
+    const sizes = names(Array.isArray(data.sizes) ? data.sizes : []);
+    const options = [];
+    const amount = input => /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(String(input ?? '').trim()) ? Number(input) : NaN;
+    for (const value of Array.isArray(data.options) ? data.options : []) {
+      const label = this.normalizeVariantLabel(value?.label);
+      const price = amount(value?.price);
+      const oldPrice = amount(value?.oldPrice);
+      if (!label || !Number.isFinite(price) || price <= 0 || options.some(option => option.label === label)) continue;
+      options.push({ label, price, oldPrice: Number.isFinite(oldPrice) && oldPrice > price ? oldPrice : null });
+    }
+    return { colors, sizes, options, hasVariants: Boolean(colors.length || sizes.length || options.length) };
+  }
+
+  parseProductVariants(product, colors, sizes, options) {
+    const raw = product?.translations?.ug_variants || product?.translations?.variants || {};
+    const split = value => value.split(/[,،]/);
+    const entries = split(options).map(entry => {
+      const [label, price, oldPrice, ...extra] = entry.split(':');
+      return extra.length ? null : { label, price, oldPrice };
+    });
+    const normalized = this.getProductVariants({ translations: { ug_variants: {
+      colors: split(colors), sizes: split(sizes), options: entries
+    } } });
+    return {
+      ...raw,
+      colors: normalized.colors.map(name => {
+        const previous = Array.isArray(raw.colors) && raw.colors.find(color => this.normalizeVariantLabel(color?.name) === name);
+        return { ...previous, name };
+      }),
+      sizes: normalized.sizes,
+      options: normalized.options
+    };
+  }
+
+  getVariantPricing(product, selection, flashInfo) {
+    const option = selection?.option && this.getProductVariants(product).options.find(value => value.label === selection.option);
+    if (option) return { price: option.price, oldPrice: option.oldPrice, isFlashSale: false };
+    return flashInfo
+      ? { price: flashInfo.price, oldPrice: flashInfo.originalPrice, isFlashSale: true }
+      : { price: product.price, oldPrice: product.oldPrice, isFlashSale: false };
+  }
+
   // ==================== سېۋەت ====================
   getCart() {
     return JSON.parse(localStorage.getItem(STORAGE_KEYS.CART)) || [];
   }
 
-  addToCart(productId, qty = 1) {
+  addToCart(productId, qty = 1, selection = null) {
     const product = this.getProductById(productId);
     if (!product) return { success: false, message: 'مەھسۇلات تېپىلمىدى' };
     if (product.stock <= 0) return { success: false, message: 'ئامبار زاپىسى قالمىدى!' };
 
-    let cart = this.getCart();
-    const existing = cart.find(item => item.productId === productId);
-
-    if (existing) {
-      const newQty = existing.quantity + qty;
-      if (newQty > product.stock) {
-        existing.quantity = product.stock;
-        localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(cart));
-        this.notifyDataChange('cart');
-        return { success: false, message: `ئامباردا پەقەت ${product.stock} دانە بار.` };
-      } else {
-        existing.quantity = newQty;
+    let variant = null;
+    if (selection || product.translations?.ug_variants || product.translations?.variants) {
+      const { colors, sizes, options, hasVariants } = this.getProductVariants(product);
+      if (hasVariants) {
+        const { color = '', size = '', option = '' } = selection || {};
+        if ((colors.length ? !colors.includes(color) : color) ||
+            (sizes.length ? !sizes.includes(size) : size) ||
+            (options.length ? !options.some(value => value.label === option) : option)) {
+          return { success: false, message: 'مەھسۇلات تاللانمىلىرىنى تاللاڭ.' };
+        }
+        variant = { color, size, option };
       }
-    } else {
-      const addQty = Math.min(qty, product.stock);
-      cart.push({ productId, quantity: addQty });
     }
+    const requested = Number(qty);
+    if (!Number.isInteger(requested) || requested <= 0) return { success: false, message: 'ئىناۋەتلىك سان كىرگۈزۈڭ.' };
+    const cart = this.getCart();
+    const productLines = cart.filter(item => item.productId === product.id);
+    const existing = productLines.find(item => JSON.stringify(item.variant || null) === JSON.stringify(variant));
+    const available = product.stock - productLines.reduce((sum, item) => sum + Number(item.quantity), 0);
+    const addQty = Math.max(0, Math.min(requested, available));
+    const stockWarning = { success: false, message: `ئامباردا پەقەت ${product.stock} دانە بار.` };
+    if (!addQty) return stockWarning;
+    if (existing) existing.quantity = Number(existing.quantity) + addQty;
+    else cart.push({ productId: product.id, quantity: addQty, ...(variant && { variant }) });
 
     localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(cart));
     this.notifyDataChange('cart');
+    if (existing && addQty < requested) return stockWarning;
     
     // 🎯 Meta (Facebook & Instagram) Pixel: AddToCart
     try {
       if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
         const flashInfo = this.getActiveFlashSaleForProduct(product.id);
-        const totalTry = Number((flashInfo ? flashInfo.price : product.price) || 0) * (qty || 1);
+        const price = variant?.option ? this.getVariantPricing(product, variant, flashInfo).price : (flashInfo?.price ?? product.price);
+        const totalTry = Number(price || 0) * addQty;
         window.fbq('track', 'AddToCart', {
           content_name: product.name,
           content_ids: [product.id],
@@ -8142,16 +8191,21 @@ class StoreManager {
     return { success: true, message: 'مەھسۇلات سېۋەتكە قوشۇلدى!' };
   }
 
-  updateCartQuantity(productId, qty) {
-    let cart = this.getCart();
+  updateCartQuantity(productId, qty, variant = null) {
+    const cart = this.getCart();
     const product = this.getProductById(productId);
-    const item = cart.find(i => i.productId === productId);
+    const lines = cart.filter(item => item.productId === productId);
+    const item = lines.find(line => JSON.stringify(line.variant || null) === JSON.stringify(variant));
     
     if (item && product) {
       qty = parseInt(qty, 10);
-      if (qty <= 0) return this.removeFromCart(productId);
-      if (qty > product.stock) {
-        item.quantity = product.stock;
+      if (!Number.isFinite(qty)) return { success: false };
+      const otherQuantity = lines.reduce((sum, line) => line === item ? sum : sum + Number(line.quantity), 0);
+      const available = Math.max(0, product.stock - otherQuantity);
+      if (qty <= 0) return this.removeFromCart(productId, variant);
+      if (available === 0) return { success: false, message: 'ئامبار زاپىسى يېتىشمەيدۇ.' };
+      if (qty > available) {
+        item.quantity = available;
         localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(cart));
         this.notifyDataChange('cart');
         return { success: false, message: `ئامباردا پەقەت ${product.stock} دانە بار.` };
@@ -8164,9 +8218,10 @@ class StoreManager {
     return { success: false };
   }
 
-  removeFromCart(productId) {
+  removeFromCart(productId, variant = null) {
     let cart = this.getCart();
-    cart = cart.filter(i => i.productId !== productId);
+    cart = cart.filter(item => item.productId !== productId ||
+      JSON.stringify(item.variant || null) !== JSON.stringify(variant));
     localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(cart));
     this.notifyDataChange('cart');
     return { success: true };
@@ -8202,7 +8257,11 @@ class StoreManager {
       const rawProd = products.find(prod => prod.id === cartItem.productId);
       if (rawProd) {
         const p = { ...this.getLocalizedProduct(rawProd, lang) };
-        const flashItem = flashMap.get(rawProd.id);
+        const variant = cartItem.variant || null;
+        const flashSale = flashMap.get(rawProd.id);
+        const pricing = variant?.option ? this.getVariantPricing(p, variant, flashSale) : null;
+        if (pricing) Object.assign(p, pricing);
+        const flashItem = pricing?.isFlashSale === false ? null : flashSale;
         let itemFlashSavingsCny = 0;
         let totals;
         if (flashItem) {
@@ -8221,6 +8280,8 @@ class StoreManager {
         subtotalCny = Math.round((subtotalCny + net) * 100) / 100;
         items.push({
           product: p,
+          variant,
+          variantLabel: variant ? [variant.color, variant.size, variant.option].filter(Boolean).join(' / ') : '',
           quantity: cartItem.quantity,
           itemGrossTotalCny: gross,
           secondItemSavingsCny: savings,
@@ -8334,11 +8395,14 @@ class StoreManager {
     }
 
     const products = this.getProducts();
-    for (let item of cartData.items) {
+    const quantities = new Map();
+    for (const item of cartData.items) {
       const prod = products.find(p => p.id === item.product.id);
-      if (!prod || prod.stock < item.quantity) {
+      const quantity = (quantities.get(item.product.id) || 0) + Number(item.quantity);
+      if (!prod || prod.stock < quantity) {
         return { success: false, message: `«${item.product.name}» قالدۇقى يېتىشمىدى!` };
       }
+      quantities.set(item.product.id, quantity);
     }
 
     const orderId = 'ORD-' + (new Date().getFullYear()) + '-' + Math.floor(1000 + Math.random() * 9000);
@@ -8347,7 +8411,8 @@ class StoreManager {
 
     const orderItems = cartData.items.map(item => ({
       id: item.product.id,
-      name: item.product.name,
+      name: item.variantLabel ? `${item.product.name} (${item.variantLabel})` : item.product.name,
+      ...(item.variant && { variant: item.variant }),
       price: item.product.price,
       quantity: item.quantity,
       image: item.product.image
@@ -8447,11 +8512,11 @@ class StoreManager {
     };
 
     const lowStockAlerts = [];
-    cartData.items.forEach(item => {
-      const prod = products.find(p => p.id === item.product.id);
+    for (const [productId, quantity] of quantities) {
+      const prod = products.find(p => p.id === productId);
       if (prod) {
-        prod.stock = Math.max(0, (Number(prod.stock) || 0) - item.quantity);
-        prod.sales = (Number(prod.sales) || 0) + item.quantity;
+        prod.stock = Math.max(0, (Number(prod.stock) || 0) - quantity);
+        prod.sales = (Number(prod.sales) || 0) + quantity;
         prod.isUserEdited = true;
         prod.updatedAt = new Date().toISOString();
         this.saveUserEdit(prod);
@@ -8464,7 +8529,7 @@ class StoreManager {
           lowStockAlerts.push(`• <b>${prod.name}</b>: قالدۇق زاپىسى پەقەت <b>${prod.stock}</b> دانە قالدى!`);
         }
       }
-    });
+    }
     localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(products));
 
     if (lowStockAlerts.length > 0) {
@@ -8499,8 +8564,8 @@ class StoreManager {
 
     // 🤖 1. Telegram دەل ۋاقتىدا زاكاز ئۇقتۇرۇشى (Instant Telegram Bot Alert for New Order)
     try {
-      const itemsList = (cartData.items || []).map((it, idx) => 
-        `${idx + 1}. <b>${it.product.name}</b> × ${it.quantity} (${this.formatPrice(it.product.price * it.quantity)})`
+      const itemsList = orderItems.filter(item => !item.isGift).map((it, idx) =>
+        `${idx + 1}. <b>${it.name}</b> × ${it.quantity} (${this.formatPrice(it.price * it.quantity)})`
       ).join('\n');
 
       const paymentMethodName = paymentMethod === 'kapida' || paymentMethod === 'قوبۇل قىلغاندا نەق پۇل'
@@ -8882,6 +8947,7 @@ class StoreManager {
       return {
         id: prodId,
         name: it.name || (matchedProd ? matchedProd.name : 'نامەلۇم مەھسۇلات'),
+        ...(it.variant && { variant: it.variant }),
         price: Number(it.price) || (matchedProd ? Number(matchedProd.price) : 0),
         quantity: Math.max(1, Number(it.quantity) || 1),
         image: it.image || (matchedProd ? matchedProd.image : 'images/default_product.jpg'),

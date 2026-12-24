@@ -60,8 +60,11 @@ function mergeProductTranslations(remoteTranslations = {}, localTranslations = {
   }
   if (Object.prototype.hasOwnProperty.call(remote, 'ug_reviews')) translations.ug_reviews = remote.ug_reviews;
   else delete translations.ug_reviews;
+  if (local.ug_variants == null && Object.prototype.hasOwnProperty.call(remote, 'ug_variants')) {
+    translations.ug_variants = remote.ug_variants;
+  }
   for (const key of Object.keys(remote)) {
-    if (key === 'tr' || key === 'en' || key === 'share_image_tr' || key === 'custom_social_caption_ug' ||
+    if (key === 'tr' || key === 'en' || key === 'variants' || key === 'share_image_tr' || key === 'custom_social_caption_ug' ||
         /^(system_|last_social_|last_push_|last_pushed_)/.test(key) ||
         (key === 'share_image_ug' && !(typeof local[key] === 'string' && local[key].trim()))) {
       translations[key] = remote[key];

@@ -10,8 +10,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function promoStoreHarness(products, cart, wholeLira = false) {
   const source = read('js/store.js');
   const saved = new Map(), alerts = [], messages = [];
-  const context = { window: { location: { pathname: '/' } }, document: { getElementById: () => null }, CURRENCY_RATES: { TRY: { rate: 1 } }, console, localStorage: { setItem: (k, v) => saved.set(k, v), getItem: k => saved.get(k) || null }, STORAGE_KEYS: { PRODUCTS: 'products', ORDERS: 'orders' } };
-  const methods = ['formatPrice', 'calculateSecondItemPromo', 'getCartDetailed', 'getActiveFlashSaleMap', 'getCustomerDailyFlashSaleProducts', 'createOrder', 'addAdminManualOrder'].map(name => {
+  const context = { window: { location: { pathname: '/' } }, document: { getElementById: () => null }, CURRENCY_RATES: { TRY: { rate: 1 } }, console, localStorage: { setItem: (k, v) => saved.set(k, v), getItem: k => saved.get(k) || null }, STORAGE_KEYS: { PRODUCTS: 'products', ORDERS: 'orders', CART: 'cart' } };
+  const methods = ['formatPrice', 'calculateSecondItemPromo', 'getCartDetailed', 'getActiveFlashSaleMap', 'getCustomerDailyFlashSaleProducts', 'createOrder', 'addAdminManualOrder',
+    'normalizeVariantLabel', 'getProductVariants', 'parseProductVariants', 'getVariantPricing', 'addToCart', 'updateCartQuantity', 'removeFromCart'].map(name => {
     const start = source.indexOf(`  ${name}(`), match = /\n  \w+\(/.exec(source.slice(start + 5));
     assert.ok(start > 0 && match, name);
     return source.slice(start, start + 5 + match.index);
@@ -19,7 +20,8 @@ function promoStoreHarness(products, cart, wholeLira = false) {
   const store = vm.runInNewContext(`new (class {${methods}})()`, context);
   Object.assign(store, {
     getCustomerRetentionSettings: () => ({ flashSale: { enabled: false } }),
-    getProducts: () => products, getCart: () => cart, getLocalizedProduct: p => p,
+    getProducts: () => products, getProductById: id => products.find(product => product.id === id),
+    getCart: () => JSON.parse(saved.get('cart') || JSON.stringify(cart)), getLocalizedProduct: p => p,
     ...(wholeLira ? {} : { formatPrice: value => `₺${Number(value).toFixed(2)}` }),
     currentCurrency: 'TRY', convertPrice: v => v,
     getFreeShippingThreshold: () => 1000, getOrders: () => [], getSettings: () => ({}),
@@ -28,6 +30,66 @@ function promoStoreHarness(products, cart, wholeLira = false) {
   });
   return { store, saved, alerts, messages };
 }
+
+test('Uyghur product form preserves its slug and places the three RTL variant fields after the description', () => {
+  const html = read('seidiye.html');
+  assert.match(html, /<html lang="ug" dir="rtl">/);
+  assert.match(html, /https:\/\/teklimakan\.com\/p\/<\/span>/);
+  const fields = ['btnAutoGenerateSlug', 'formProductSlug', 'formProductDescUg', 'formProductColors', 'formProductSizes', 'formProductOptions'];
+  const positions = fields.map(id => html.indexOf(`id="${id}"`));
+  assert.ok(positions[0] >= 0 && positions.every((position, index) => index === 0 || position > positions[index - 1]));
+  assert.match(html, /aria-describedby="formProductOptionsHelp"/);
+  assert.match(html, /مىقدار:باھا:ئەسلى باھا/);
+});
+
+test('Uyghur variants parse either comma, normalize legacy fields, and honor an explicit clear', () => {
+  const { store } = promoStoreHarness([], []);
+  const legacy = { colors: [{ name: 'قىزىل', swatch: '#f00' }], sizes: ['چوڭ'], options: [{ label: '100 گرام', price: '125.50' }] };
+  const product = { translations: { variants: legacy } };
+  assert.deepEqual(plain(store.getProductVariants(product)), {
+    colors: ['قىزىل'], sizes: ['چوڭ'], options: [{ label: '100 گرام', price: 125.5, oldPrice: null }], hasVariants: true
+  });
+  const variants = store.parseProductVariants(product, 'قىزىل، كۆك, قىزىل', 'چوڭ، كىچىك',
+    '100 گرام:125.50:150، 250 گرام:300:250, 100 گرام:999, 50 گرام:0, 75 گرام:12abc, 90 گرام:2:3:4');
+  assert.deepEqual(plain(variants), {
+    colors: [{ name: 'قىزىل', swatch: '#f00' }, { name: 'كۆك' }], sizes: ['چوڭ', 'كىچىك'],
+    options: [{ label: '100 گرام', price: 125.5, oldPrice: 150 }, { label: '250 گرام', price: 300, oldPrice: null }]
+  });
+  const cleared = store.parseProductVariants(product, '', '', '');
+  assert.equal(store.getProductVariants({ translations: { variants: legacy, ug_variants: cleared } }).hasVariants, false);
+  const { mergeProductTranslations } = require('../js/supabase.js');
+  const remote = { tr: { name: 'Ürün' }, en: { name: 'Product' }, variants: legacy, ug_variants: variants };
+  assert.deepEqual(mergeProductTranslations(remote, { ug: { name: 'مەھسۇلات' } }).ug_variants, variants);
+  assert.deepEqual(mergeProductTranslations(remote, { ug_variants: cleared, tr: null, en: { name: 'stale' } }),
+    { ...remote, ug: {}, ug_variants: cleared });
+});
+
+test('priced selections create separate cart lines, share stock, and persist their order price and options', () => {
+  const product = { id: 'a', name: 'مەھسۇلات', price: 100, stock: 3, sales: 0,
+    translations: { ug_variants: { colors: ['قىزىل', 'كۆك'], sizes: ['چوڭ'], options: [
+      { label: '100 گرام', price: 120 }, { label: '250 گرام', price: 240, oldPrice: 260 }
+    ] } } };
+  const { store } = promoStoreHarness([product], []);
+  store.getActiveFlashSaleMap = () => new Map([['a', { price: 80, originalPrice: 100 }]]);
+  const first = { color: 'قىزىل', size: 'چوڭ', option: '100 گرام' };
+  const second = { color: 'كۆك', size: 'چوڭ', option: '250 گرام' };
+  assert.equal(store.addToCart('a').success, false);
+  assert.equal(store.addToCart('a', 1, first).success, true);
+  assert.equal(store.addToCart('a', 1, second).success, true);
+  assert.equal(store.addToCart('a', 1, second).success, true);
+  assert.equal(store.updateCartQuantity('a', 2, first).success, false);
+  assert.deepEqual(plain(store.getCartDetailed().items.map(item => [item.variant, item.quantity, item.product.price])),
+    [[first, 1, 120], [second, 2, 240]]);
+  assert.equal(store.getCartDetailed().flashSaleSavingsCny, 0);
+  store.removeFromCart('a', first);
+  assert.deepEqual(store.getCart().map(item => item.variant), [second]);
+  const result = store.createOrder({ name: 'خېرىدار' }, 'بانكا');
+  assert.equal(result.success, true);
+  assert.deepEqual(plain(result.order.items[0].variant), second);
+  assert.equal(result.order.items[0].price, 240);
+  assert.match(result.order.items[0].name, /كۆك \/ چوڭ \/ 250 گرام/);
+  assert.equal(product.stock, 1);
+});
 
 test('StoreManager second-item pricing covers pairs, odd quantities, normalization and whole-Lira savings', () => {
   const { store } = promoStoreHarness([], []);
@@ -483,7 +545,7 @@ function storeHarness(fallback = false) {
   const context = {
     window: { TeklimakanSupabase: adapter }, localStorage: { setItem() {} },
     STORAGE_KEYS: { PRODUCTS: 'products' }, products: [product],
-    cartData: { items: [{ product: { id: 'p1' }, quantity: 5 }] },
+    quantities: new Map([['p1', 5]]),
     items: [{ id: 'p1', quantity: 5 }], orderData: {}, lowStockAlerts: []
   };
   const store = { getProducts: () => [product], saveUserEdit() {}, notifyDataChange() {}, trackCloudWrite() {} };
@@ -530,7 +592,7 @@ test('store approval publishes local-only products with upsertProduct', () => {
 });
 
 test('customer and admin inventory deduction patch stock/sales and clamp stock to zero', () => {
-  const customerStart = storeSource.indexOf('    cartData.items.forEach(item => {', storeSource.indexOf('const lowStockAlerts = []'));
+  const customerStart = storeSource.indexOf('    for (const [productId, quantity] of quantities) {', storeSource.indexOf('const lowStockAlerts = []'));
   const customerEnd = storeSource.indexOf('    localStorage.setItem(STORAGE_KEYS.PRODUCTS', customerStart);
   const adminStart = storeSource.indexOf('    if (orderData.deductStock !== false) {');
   const adminEnd = storeSource.indexOf('    const orders = this.getOrders();', adminStart);

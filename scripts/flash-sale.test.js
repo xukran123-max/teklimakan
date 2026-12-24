@@ -277,17 +277,17 @@ test('WhatsApp instant-buy quotes use flash prices without stacking the second-i
     app.indexOf("    const shareBtn = document.getElementById('modalShareProductBtn');"));
   assert.match(handler, /quickViewQuotePricing\(effectivePrice, currentQty, !!flashInfo\)/);
   assert.doesNotMatch(handler, /secondItemPromoTotals\(product\.price, currentQty\)/);
-  for (const [isFlashSale, quantity, gross, savings, net] of [
-    [true, 1, 80, 0, 80], [true, 2, 160, 0, 160],
-    [false, 1, 100, 0, 100], [false, 2, 200, 50, 150]
+  for (const [effectivePrice, isFlashSale, quantity, gross, savings, net, selection = null] of [
+    [80, true, 1, 80, 0, 80], [80, true, 2, 160, 0, 160],
+    [100, false, 1, 100, 0, 100], [100, false, 2, 200, 50, 150],
+    [240, false, 2, 480, 120, 360, { color: 'كۆك', size: 'چوڭ', option: '250 گرام' }]
   ]) {
-    const effectivePrice = isFlashSale ? 80 : 100;
     assert.deepEqual(plain(pricing(effectivePrice, quantity, isFlashSale)),
       { gross, savings, net, discountedUnits: isFlashSale ? 0 : Math.floor(quantity / 2) });
     let click, opened;
     vm.runInNewContext(helpers + '\n' + handler, {
       product: { id: 'P-001', name: 'مەھسۇلات', price: 100 },
-      currentQty: quantity, effectivePrice, flashInfo: isFlashSale ? { price: 80 } : null,
+      currentQty: quantity, effectivePrice, selection, flashInfo: isFlashSale ? { price: 80 } : null,
       document: { getElementById: () => ({ addEventListener: (event, fn) => { click = fn; } }) },
       window: {
         appStore: { formatPrice: value => `${value} TRY` },
@@ -296,7 +296,9 @@ test('WhatsApp instant-buy quotes use flash prices without stacking the second-i
       }
     });
     click();
-    assert.ok(new URL(opened).searchParams.get('text').includes(`waPriceLabel ${net} TRY (${quantity})`));
+    const message = new URL(opened).searchParams.get('text');
+    assert.ok(message.includes(`waPriceLabel ${net} TRY (${quantity}${selection ? ' دانە' : ''})`));
+    if (selection) assert.ok(message.includes('مەھسۇلات (كۆك / چوڭ / 250 گرام)'));
   }
   assert.equal(pricing(80.123, 2, true).net, 160.25, 'flash totals round to cents');
 });

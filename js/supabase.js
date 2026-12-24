@@ -331,7 +331,13 @@ const TeklimakanSupabase = {
           }
           q = q.is('translations', null);
         } else {
-          q = q.eq('translations', JSON.stringify(data.translations));
+          const serializedTranslations = JSON.stringify(data.translations);
+          const updatedAt = data.translations.updatedAt;
+          if (serializedTranslations.length <= 1500) {
+            q = q.eq('translations', serializedTranslations);
+          } else if (typeof updatedAt === 'string' && updatedAt.length > 0) {
+            q = q.eq('translations->>updatedAt', updatedAt);
+          }
         }
         const { data: updatedRows, error: updateError } = await q.select('id');
         if (updateError) {

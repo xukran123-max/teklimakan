@@ -359,6 +359,27 @@ test('upsertProduct preserves remote translations and server metadata against om
   assert.equal(row.stock, 0);
 });
 
+test('upsertProduct keeps large share images in the update payload and out of the filters', async () => {
+  const shareImage = `data:image/webp;base64,${'A'.repeat(64 * 1024)}`;
+  const remoteTimestamp = '2026-12-06T12:00:00Z';
+  const updatedAt = '2026-12-06T12:01:00Z';
+  for (const timestamp of [remoteTimestamp, undefined, '', 123]) {
+    const remote = { share_image_ug: shareImage };
+    if (timestamp !== undefined) remote.updatedAt = timestamp;
+    const { api, calls } = cloud(remote);
+
+    assert.equal(await api.upsertProduct({ id: 'p1', updatedAt }), true);
+    const filters = calls.filter(call => call.key);
+    assert.ok(filters.every(call => String(call.id).length <= 1500), 'update filters must stay small');
+    assert.deepEqual(filters, timestamp === remoteTimestamp
+      ? [{ key: 'id', id: 'p1' }, { key: 'translations->>updatedAt', id: remoteTimestamp }]
+      : [{ key: 'id', id: 'p1' }]);
+    const { translations } = calls.find(call => call.payload).payload;
+    assert.equal(translations.share_image_ug, shareImage);
+    assert.equal(translations.updatedAt, updatedAt);
+  }
+});
+
 test('upsertProduct recomputes moderated ratings despite stale local statistics', async () => {
   const reviews = [{ id: 'REV-approved', status: 'approved', rating: 2 }];
   const { api, calls } = cloud({ ug_reviews: reviews });

@@ -670,7 +670,7 @@ const INITIAL_PRODUCTS = [
     "ratingCount": 18,
     "featured": true,
     "badge": "تەبىئىي گۈزەللىك",
-    "image": "images/products/PRD-131.jpg",
+    "image": "images/products/PRD-131.webp",
     "description": "تەبىئىي يىپەك پىلە غوزىسى، تېرىنى چوڭقۇر تازىلاش، ئاقارتىش ۋە كوللاگېننى ئاشۇرۇش ئۈچۈن قەدىمىي تەبىئىي چارە.",
     "unit": "30 دانە قۇتا",
     "translations": {
